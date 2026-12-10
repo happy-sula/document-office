@@ -8,5 +8,5 @@ export const POST = api(async (req, { params }) => {
   const t = await getTemplate(params.id);
   const ctx = await sampleContext((b.company_id || (t.company_id as string | null)) ?? null, String(t.doc_type));
   const r = await renderTemplate(params.id, b.version, ctx);
-  return new Response(new Uint8Array(r.pdf), { headers: { "Content-Type": "application/pdf", "Content-Disposition": contentDisposition("preview.pdf", true), "Cache-Control": "no-store" } });
+  return new Response(new Uint8Array(r.pdf!), { headers: { "Content-Type": "application/pdf", "Content-Disposition": contentDisposition("preview.pdf", true), "Cache-Control": "no-store" } });
 });

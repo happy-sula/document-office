@@ -1,0 +1,10 @@
+# Netlify (free plan): builds from GitHub on every push to main, Next.js runtime is detected automatically.
+[build]
+  command = "npm run build"
+  publish = ".next"
+
+[build.environment]
+  NODE_VERSION = "22"
+  NEXT_TELEMETRY_DISABLED = "1"
+  # no LibreOffice on serverless: PDF/DOC conversion goes through the connected Google account
+  PDF_ENGINE = "google"

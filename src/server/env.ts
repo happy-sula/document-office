@@ -8,10 +8,13 @@ function req(name: string, fallback?: string): string {
 
 export const env = {
   get databaseUrl() {
-    return req("DATABASE_URL");
+    // NETLIFY_DATABASE_URL is set by Netlify's Neon extension
+    return req("DATABASE_URL", process.env.NETLIFY_DATABASE_URL);
   },
   get appUrl() {
-    return (process.env.APP_URL || "http://localhost:3000").replace(/\/$/, "");
+    // Netlify sets URL (main site address); Vercel sets VERCEL_PROJECT_PRODUCTION_URL (host only)
+    const vercel = process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "";
+    return (process.env.APP_URL || process.env.URL || vercel || "http://localhost:3000").replace(/\/$/, "");
   },
   get dataDir() {
     return path.resolve(process.env.DATA_DIR || "./data");
@@ -33,7 +36,7 @@ export const env = {
     return process.env.SOFFICE_PATH || "soffice";
   },
   get secureCookies() {
-    return (process.env.APP_URL || "").startsWith("https://");
+    return this.appUrl.startsWith("https://");
   },
   get timezone() {
     return "Asia/Almaty";

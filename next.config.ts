@@ -1,8 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  output: "standalone",
-  serverExternalPackages: ["pg", "googleapis", "docxtemplater", "pizzip", "jszip"],
+  // Docker image uses the standalone server; Netlify/Vercel use their own Next.js adapters
+  output: process.env.BUILD_STANDALONE ? "standalone" : undefined,
+  serverExternalPackages: ["pg", "@googleapis/drive", "@googleapis/sheets", "@googleapis/oauth2", "google-auth-library", "docxtemplater", "pizzip", "jszip"],
   poweredByHeader: false,
   turbopack: {
     rules: {

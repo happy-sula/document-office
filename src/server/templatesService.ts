@@ -5,7 +5,7 @@ import { q, q1, tx } from "./db";
 import { audit } from "./audit";
 import { HttpError, bad, notFound } from "./http";
 import { saveFile, getFile } from "./storage";
-import { convertWithLibreOffice, toPdf } from "./pdf";
+import { convertOffice, toPdf } from "./pdf";
 import { detectXlsx, mappingFromDetection, renderXlsx } from "./templates/xlsx";
 import { detectDocx, docxMappingFromDetection, renderDocx } from "./templates/docx";
 import type { DetectionResult, TemplateMapping, RenderContext } from "./templates/types";
@@ -69,8 +69,8 @@ async function stripMacros(buf: Buffer): Promise<Buffer> {
 export async function prepareTemplateFile(buf: Buffer, filename: string): Promise<{ buf: Buffer; format: "xlsx" | "docx" | "pdf"; converted: boolean }> {
   if (buf.length > MAX_TEMPLATE_BYTES) throw bad("Файл больше 15 МБ");
   const kind = await sniffOfficeFormat(buf, filename);
-  if (kind === "doc") return { buf: await convertWithLibreOffice(buf, "doc", "docx"), format: "docx", converted: true };
-  if (kind === "xls") return { buf: await convertWithLibreOffice(buf, "xls", "xlsx"), format: "xlsx", converted: true };
+  if (kind === "doc") return { buf: await convertOffice(buf, "doc", "docx"), format: "docx", converted: true };
+  if (kind === "xls") return { buf: await convertOffice(buf, "xls", "xlsx"), format: "xlsx", converted: true };
   if (kind === "xlsx") return { buf: await stripMacros(buf), format: "xlsx", converted: false };
   return { buf, format: kind, converted: false };
 }
@@ -260,12 +260,12 @@ export async function uploadTemplateVersion(id: string, buf: Buffer, filename: s
 }
 
 /** Render a template version with a context -> { source, pdf } */
-export async function renderTemplate(templateId: string, version: number | undefined, ctx: RenderContext) {
+export async function renderTemplate(templateId: string, version: number | undefined, ctx: RenderContext, opts: { pdf?: boolean } = {}) {
   const v = await getTemplateVersion(templateId, version);
   if (v.format === "pdf") throw new HttpError(400, "PDF-шаблон служит только образцом. Загрузите DOCX или XLSX для генерации.");
   const f = await getFile(v.file_id);
   if (!f) throw notFound("Файл шаблона не найден");
   const source = v.format === "xlsx" ? await renderXlsx(f.data, v.mapping, ctx) : await renderDocx(f.data, v.mapping, ctx);
-  const pdf = await toPdf(source, v.format);
-  return { source, pdf, format: v.format as "xlsx" | "docx", version: v.version };
+  const pdf = opts.pdf === false ? null : await toPdf(source, v.format, v.mapping?.pdf ?? {});
+  return { source, pdf, format: v.format as "xlsx" | "docx", version: v.version, pdfOptions: v.mapping?.pdf ?? {} };
 }

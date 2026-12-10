@@ -1,4 +1,6 @@
 import { q, q1 } from "../db";
+import { ensurePdf } from "../documents";
+import { cleanupTempFiles } from "./convert";
 import { audit, docEvent } from "../audit";
 import { HttpError } from "../http";
 import { getFile } from "../storage";
@@ -130,6 +132,7 @@ async function doSync(userId: string | null): Promise<SyncResult> {
   if (conn.status !== "connected") throw new HttpError(400, "Google Drive не подключён");
   if (!conn.root_folder_id) throw new HttpError(400, "Не выбрана корневая папка документооборота");
   const startedAt = new Date().toISOString();
+  await cleanupTempFiles().catch(() => 0); // leftovers of interrupted PDF conversions (only this app's temp files)
   const res: SyncResult = { folders: 0, files: 0, imported: 0, linked: 0, updated: 0, removed: 0, amounts: 0, autoMapped: [], errors: [], startedAt };
 
   // 1) root level
@@ -178,19 +181,36 @@ async function doSync(userId: string | null): Promise<SyncResult> {
     frontier = next;
   }
 
-  // 3) upsert index
-  for (const { f, companyId, path } of seen.values()) {
+  // 3) upsert index in batches (one query per 500 rows: fast enough for short serverless requests)
+  const rows = [...seen.values()].map(({ f, companyId, path }) => {
     const isFolder = f.mimeType === FOLDER_MIME;
     if (isFolder) res.folders++;
     else res.files++;
-    const parsed = isFolder ? parseDealFolder(f.name!) ?? {} : parseDocFileName(f.name!);
+    return {
+      drive_id: f.id,
+      name: f.name,
+      mime: f.mimeType,
+      parent_id: f.parents?.[0] ?? null,
+      company_id: companyId,
+      is_folder: isFolder,
+      md5: f.md5Checksum ?? null,
+      size: f.size ? Number(f.size) : null,
+      modified_time: f.modifiedTime ?? null,
+      web_link: f.webViewLink ?? null,
+      path,
+      parsed: isFolder ? parseDealFolder(f.name!) ?? {} : parseDocFileName(f.name!),
+    };
+  });
+  for (let i = 0; i < rows.length; i += 500) {
     await q(
       `INSERT INTO drive_files(drive_id, name, mime, parent_id, company_id, is_folder, md5, size, modified_time, web_link, path, parsed, trashed, last_seen_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,false,now())
+       SELECT r.drive_id, r.name, r.mime, r.parent_id, r.company_id, r.is_folder, r.md5, r.size, r.modified_time, r.web_link, r.path, r.parsed, false, now()
+       FROM jsonb_to_recordset($1::jsonb) AS r(drive_id text, name text, mime text, parent_id text, company_id uuid, is_folder boolean, md5 text,
+         size bigint, modified_time timestamptz, web_link text, path text, parsed jsonb)
        ON CONFLICT (drive_id) DO UPDATE SET name=EXCLUDED.name, mime=EXCLUDED.mime, parent_id=EXCLUDED.parent_id, company_id=EXCLUDED.company_id,
          is_folder=EXCLUDED.is_folder, md5=EXCLUDED.md5, size=EXCLUDED.size, modified_time=EXCLUDED.modified_time, web_link=EXCLUDED.web_link,
          path=EXCLUDED.path, parsed=EXCLUDED.parsed, trashed=false, last_seen_at=now()`,
-      [f.id, f.name, f.mimeType, f.parents?.[0] ?? null, companyId, isFolder, f.md5Checksum ?? null, f.size ? Number(f.size) : null, f.modifiedTime ?? null, f.webViewLink ?? null, path, JSON.stringify(parsed)],
+      [JSON.stringify(rows.slice(i, i + 500))],
     );
   }
   // files that disappeared from the mapped tree
@@ -416,6 +436,11 @@ export async function pushDocument(docId: string, userId: string | null) {
     return { status: "pending" as const };
   }
   try {
+    if (!doc.pdf_file_id) {
+      const made = await ensurePdf(docId);
+      if (!made.ok) throw new Error(`PDF не создан: ${made.error}`);
+      doc.pdf_file_id = (await q1<{ pdf_file_id: string }>("SELECT pdf_file_id FROM documents WHERE id=$1", [docId]))!.pdf_file_id;
+    }
     const src = doc.source_file_id ? await getFile(doc.source_file_id) : null;
     const pdf = doc.pdf_file_id ? await getFile(doc.pdf_file_id) : null;
     if (!src || !pdf) throw new Error("Локальные файлы документа не найдены");

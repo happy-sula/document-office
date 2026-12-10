@@ -1,4 +1,6 @@
-import { google } from "googleapis";
+import { OAuth2Client as OAuth2 } from "google-auth-library";
+import { oauth2 as oauth2Api } from "@googleapis/oauth2";
+import { drive as driveApi } from "@googleapis/drive";
 import type { OAuth2Client, Credentials } from "google-auth-library";
 import crypto from "node:crypto";
 import { q, q1 } from "../db";
@@ -37,7 +39,7 @@ export type Connection = {
 
 export function oauthClient(): OAuth2Client {
   if (!googleConfigured()) throw new HttpError(400, "Google OAuth не настроен: задайте GOOGLE_CLIENT_ID и GOOGLE_CLIENT_SECRET на сервере");
-  return new google.auth.OAuth2(env.googleClientId, env.googleClientSecret, env.googleRedirectUri);
+  return new OAuth2(env.googleClientId, env.googleClientSecret, env.googleRedirectUri);
 }
 
 export async function getConnection(): Promise<Connection> {
@@ -79,7 +81,7 @@ export async function finishAuth(code: string, state: string, userId: string) {
   client.setCredentials(tokens);
   let email: string | null = null;
   try {
-    const info = await google.oauth2({ version: "v2", auth: client }).userinfo.get();
+    const info = await oauth2Api({ version: "v2", auth: client }).userinfo.get();
     email = info.data.email ?? null;
   } catch {
     /* optional */
@@ -149,7 +151,7 @@ export async function checkConnection() {
   if (!cur.refresh_token_enc) return { configured: true, status: cur.status };
   try {
     const auth = await authedClient();
-    const about = await google.drive({ version: "v3", auth }).about.get({ fields: "user(emailAddress,displayName),storageQuota(limit,usage)" });
+    const about = await driveApi({ version: "v3", auth }).about.get({ fields: "user(emailAddress,displayName),storageQuota(limit,usage)" });
     await q("UPDATE google_connections SET status='connected', last_error=NULL, updated_at=now() WHERE id=1");
     return { configured: true, status: "connected" as const, email: about.data.user?.emailAddress, name: about.data.user?.displayName };
   } catch (e) {

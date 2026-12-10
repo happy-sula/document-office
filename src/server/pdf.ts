@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
 import { env } from "./env";
+import { HttpError } from "./http";
+import { convertWithGoogle, type PdfOptions } from "./google/convert";
 
 let chain: Promise<unknown> = Promise.resolve();
 
@@ -44,17 +46,41 @@ export async function convertWithLibreOffice(input: Buffer, inputExt: string, ta
   });
 }
 
-export async function toPdf(input: Buffer, ext: string) {
-  return convertWithLibreOffice(input, ext, "pdf");
+let loCache: Promise<boolean> | null = null;
+
+export function libreOfficeAvailable(): Promise<boolean> {
+  if (process.env.PDF_ENGINE === "google" || process.env.AWS_LAMBDA_FUNCTION_NAME) return Promise.resolve(false);
+  if (!loCache) {
+    loCache = run(env.sofficePath, ["--version"], 20_000).then(
+      () => true,
+      () => false,
+    );
+  }
+  return loCache;
 }
 
-export async function libreOfficeAvailable(): Promise<boolean> {
-  try {
-    await run(env.sofficePath, ["--version"], 20_000);
-    return true;
-  } catch {
-    return false;
-  }
+/** Which converter is used: LibreOffice on a server/Docker, the connected Google account on serverless hosting. */
+export async function pdfEngine(): Promise<"libreoffice" | "google" | "none"> {
+  if (await libreOfficeAvailable()) return "libreoffice";
+  const { getConnection } = await import("./google/oauth");
+  const c = await getConnection().catch(() => null);
+  return c?.refresh_token_enc && c.status !== "revoked" ? "google" : "none";
+}
+
+export async function convertOffice(input: Buffer, ext: string, target: "pdf" | "docx" | "xlsx", opts: PdfOptions = {}): Promise<Buffer> {
+  const engine = await pdfEngine();
+  if (engine === "libreoffice") return convertWithLibreOffice(input, ext, target);
+  if (engine === "google") return convertWithGoogle(input, ext, target, opts);
+  throw new HttpError(
+    409,
+    target === "pdf"
+      ? "PDF создаётся через ваш Google Drive: подключите Google в разделе «Google Drive». Исходный файл (XLSX/DOCX) уже доступен."
+      : "Конвертация DOC/XLS выполняется через Google Drive: подключите Google или загрузите шаблон в формате DOCX/XLSX.",
+  );
+}
+
+export async function toPdf(input: Buffer, ext: string, opts: PdfOptions = {}) {
+  return convertOffice(input, ext, "pdf", opts);
 }
 
 export function tmpName() {

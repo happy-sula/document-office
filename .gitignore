@@ -42,3 +42,4 @@ next-env.d.ts
 /data
 .env
 .env.local
+src/server/migrations.generated.ts

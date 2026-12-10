@@ -1,13 +1,18 @@
 import { Pool, type PoolClient, type QueryResultRow } from "pg";
-import fs from "node:fs";
-import path from "node:path";
+import { MIGRATIONS } from "./migrations.generated";
 import { env } from "./env";
 
 const g = globalThis as unknown as { __pgPool?: Pool; __migrated?: Promise<void> };
 
 export function pool(): Pool {
   if (!g.__pgPool) {
-    g.__pgPool = new Pool({ connectionString: env.databaseUrl, max: 10 });
+    g.__pgPool = new Pool({
+      connectionString: env.databaseUrl,
+      // serverless functions: few connections per instance, close idle ones quickly (Neon scales to zero)
+      max: process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NETLIFY || process.env.VERCEL ? 3 : 10,
+      idleTimeoutMillis: 10_000,
+      connectionTimeoutMillis: 15_000,
+    });
     // NUMERIC -> string (we handle money as strings/decimal), DATE -> 'YYYY-MM-DD' string
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const types = require("pg").types;
@@ -53,22 +58,15 @@ export async function tx<T>(fn: (c: PoolClient) => Promise<T>): Promise<T> {
   }
 }
 
-function migrationsDir() {
-  const candidates = [path.join(process.cwd(), "db"), path.join(__dirname, "../../db")];
-  for (const c of candidates) if (fs.existsSync(c)) return c;
-  throw new Error("Каталог миграций db/ не найден");
-}
-
 export async function runMigrations(): Promise<string[]> {
   const p = pool();
   await p.query("CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())");
-  const dir = migrationsDir();
-  const files = fs.readdirSync(dir).filter((f) => f.endsWith(".sql")).sort();
+  const files = MIGRATIONS.map((m) => m.name);
   const applied = new Set((await p.query<{ name: string }>("SELECT name FROM schema_migrations")).rows.map((r) => r.name));
   const done: string[] = [];
   for (const f of files) {
     if (applied.has(f)) continue;
-    const sql = fs.readFileSync(path.join(dir, f), "utf8");
+    const sql = MIGRATIONS.find((m) => m.name === f)!.sql;
     const c = await p.connect();
     try {
       await c.query("BEGIN");

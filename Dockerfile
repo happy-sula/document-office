@@ -8,7 +8,7 @@ FROM node:22-bookworm-slim AS build
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-ENV NEXT_TELEMETRY_DISABLED=1
+ENV NEXT_TELEMETRY_DISABLED=1 BUILD_STANDALONE=1
 RUN npm run build
 
 FROM node:22-bookworm-slim AS run
@@ -21,7 +21,6 @@ RUN useradd -r -u 1001 app && mkdir -p /data && chown app /data
 COPY --from=build /app/.next/standalone ./
 COPY --from=build /app/.next/static ./.next/static
 COPY --from=build /app/public ./public
-COPY --from=build /app/db ./db
 USER app
 VOLUME ["/data"]
 EXPOSE 3000

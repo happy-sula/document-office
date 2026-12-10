@@ -45,7 +45,7 @@ type Doc = {
   created_at: string;
   data: { client?: { name: string; bin: string; address: string }; items?: { name: string; unit: string; quantity: string; unit_price: string }[]; fields?: Record<string, string>; imported_from?: string };
   events: { id: number; action: string; details: Record<string, unknown>; at: string; user_name: string | null }[];
-  versions: { id: string; version: number; reason: string; created_at: string; source_file_id: string; pdf_file_id: string; drive_file_id: string | null }[];
+  versions: { id: string; version: number; reason: string; created_at: string; source_file_id: string; pdf_file_id: string | null; drive_file_id: string | null }[];
   related: { id: string; doc_type: string; number: string; doc_date: string; status: string; title: string }[];
 };
 
@@ -159,6 +159,32 @@ export default function DocumentPage({ params }: { params: Promise<{ id: string 
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="space-y-4">
+          {!pdfUrl && doc.source === "site" && doc.status !== "draft" && doc.source_file_id && (
+            <Card title="PDF">
+              <div className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm">
+                <span className="text-muted">PDF ещё не создан. Он делается через ваш Google Drive — подключите Google, если ещё не подключён.</span>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  loading={busy === "pdf"}
+                  onClick={async () => {
+                    setBusy("pdf");
+                    try {
+                      await apiFetch(`/api/documents/${id}/pdf`, { method: "POST" });
+                      toast.ok("PDF создан");
+                      await load();
+                    } catch (e) {
+                      toast.err(e);
+                    } finally {
+                      setBusy("");
+                    }
+                  }}
+                >
+                  Создать PDF
+                </Button>
+              </div>
+            </Card>
+          )}
           {pdfInline && (
             <Card title="Просмотр" actions={<Button size="sm" variant="ghost" onClick={() => setShowPdf((v) => !v)}>{showPdf ? "Скрыть" : "Показать"}</Button>}>
               {showPdf && <iframe src={pdfInline} className="h-[70vh] w-full rounded-b-lg" title="PDF" />}
@@ -226,9 +252,11 @@ export default function DocumentPage({ params }: { params: Promise<{ id: string 
                       Версия {v.version} · {v.reason} <span className="text-xs text-muted">{fmtDateTime(v.created_at)}</span>
                     </span>
                     <span className="flex gap-2 text-xs">
-                      <a className="text-accent" href={`/api/files/${v.pdf_file_id}`}>
-                        PDF
-                      </a>
+                      {v.pdf_file_id && (
+                        <a className="text-accent" href={`/api/files/${v.pdf_file_id}`}>
+                          PDF
+                        </a>
+                      )}
                       <a className="text-accent" href={`/api/files/${v.source_file_id}`}>
                         Исходник
                       </a>

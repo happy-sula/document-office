@@ -2,7 +2,15 @@ import crypto from "node:crypto";
 import { env } from "./env";
 
 function key(): Buffer {
-  const raw = env.encryptionKey.trim();
+  const explicit = (process.env.APP_ENCRYPTION_KEY || "").trim();
+  if (!explicit) {
+    // No dedicated key set (simple free-hosting setup): derive one from the Google client secret, which lives only in
+    // the hosting's environment variables, never in the database. Changing the secret requires reconnecting Google.
+    const secret = env.googleClientSecret;
+    if (!secret) throw new Error("Не задан APP_ENCRYPTION_KEY (или GOOGLE_CLIENT_SECRET) для шифрования токенов");
+    return Buffer.from(crypto.hkdfSync("sha256", secret, "document-office", "oauth-token-encryption", 32));
+  }
+  const raw = explicit;
   let k: Buffer;
   if (/^[0-9a-fA-F]{64}$/.test(raw)) k = Buffer.from(raw, "hex");
   else k = Buffer.from(raw, "base64");

@@ -1,4 +1,4 @@
-import { google, type drive_v3 } from "googleapis";
+import { drive as gdrive, type drive_v3 } from "@googleapis/drive";
 import { Readable } from "node:stream";
 import { authedClient, markError } from "./oauth";
 import { HttpError } from "../http";
@@ -12,7 +12,7 @@ export type DFile = drive_v3.Schema$File;
 
 export async function driveApi() {
   const auth = await authedClient();
-  return google.drive({ version: "v3", auth });
+  return gdrive({ version: "v3", auth });
 }
 
 async function wrap<T>(fn: () => Promise<T>): Promise<T> {

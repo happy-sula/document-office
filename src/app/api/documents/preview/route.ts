@@ -22,5 +22,5 @@ export const POST = api(async (req) => {
   const number = input.number || (await peekNumber(input.company_id, input.doc_type, Number(input.date.slice(0, 4))));
   const ctx = buildContext({ docType: input.doc_type, number, date: input.date, data: { company, client, items: input.items, fields: input.fields, extra: input.extra } });
   const r = await renderTemplate(input.template_id, undefined, ctx);
-  return new Response(new Uint8Array(r.pdf), { headers: { "Content-Type": "application/pdf", "Content-Disposition": contentDisposition("preview.pdf", true), "Cache-Control": "no-store" } });
+  return new Response(new Uint8Array(r.pdf!), { headers: { "Content-Type": "application/pdf", "Content-Disposition": contentDisposition("preview.pdf", true), "Cache-Control": "no-store" } });
 });

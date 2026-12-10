@@ -1,4 +1,4 @@
-import { google } from "googleapis";
+import { sheets as gsheets } from "@googleapis/sheets";
 import { q, q1 } from "../db";
 import { audit } from "../audit";
 import { HttpError } from "../http";
@@ -41,7 +41,7 @@ const ALIASES: Record<string, string[]> = {
 };
 
 async function sheetsApi() {
-  return google.sheets({ version: "v4", auth: await authedClient() });
+  return gsheets({ version: "v4", auth: await authedClient() });
 }
 
 function colLetter(i: number) {

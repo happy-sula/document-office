@@ -3,10 +3,11 @@ import type { PoolClient } from "pg";
 import { q, q1, tx } from "./db";
 import { audit, docEvent } from "./audit";
 import { HttpError, bad, notFound } from "./http";
-import { saveFile } from "./storage";
+import { saveFile, getFile } from "./storage";
 import { reserveNumber, noteManualNumber, peekNumber } from "./numbering";
 import { buildContext, computeTotals, type DocData, type CompanySnap } from "./context";
 import { renderTemplate, mimeFor } from "./templatesService";
+import { toPdf } from "./pdf";
 import { todayAlmaty, isIsoDate, ruDate, yearOf } from "./dates";
 import { DOC_TYPE_IDS, STATUS_IDS, docTypeLabel } from "@/lib/doctypes";
 
@@ -184,11 +185,45 @@ function requireComplete(doc: DocRow) {
 
 async function renderAndStore(doc: DocRow, number: string, c: PoolClient) {
   const ctx = buildContext({ docType: doc.doc_type, number, date: doc.doc_date, data: doc.data });
-  const r = await renderTemplate(doc.template_id!, undefined, ctx);
+  // PDF is made after commit (ensurePdf): keeps the transaction short and the document safe if conversion fails.
+  const r = await renderTemplate(doc.template_id!, undefined, ctx, { pdf: false });
   const base = titleFor(doc.doc_type, number, doc.doc_date, doc.data.client?.name || "").replace(/[\\/:*?"<>|]+/g, " ").trim();
   const src = await saveFile(r.source, `${base}.${r.format}`, mimeFor(r.format), c);
-  const pdf = await saveFile(r.pdf, `${base}.pdf`, "application/pdf", c);
-  return { src, pdf, templateVersion: r.version, title: base };
+  return { src, pdf: { id: null as string | null }, templateVersion: r.version, title: base };
+}
+
+/** Create the PDF for the current version if it is missing. Returns an error text instead of throwing. */
+export async function ensurePdf(id: string): Promise<{ ok: boolean; error?: string }> {
+  const doc = await q1<{ source_file_id: string | null; pdf_file_id: string | null; template_id: string | null; template_version: number | null; title: string | null }>(
+    "SELECT source_file_id, pdf_file_id, template_id, template_version, title FROM documents WHERE id=$1",
+    [id],
+  );
+  if (!doc) throw notFound("Документ не найден");
+  if (doc.pdf_file_id) return { ok: true };
+  if (!doc.source_file_id) return { ok: false, error: "Нет исходного файла" };
+  const src = await getFile(doc.source_file_id);
+  if (!src) return { ok: false, error: "Исходный файл не найден" };
+  const ext = src.meta.original_name.split(".").pop() || "xlsx";
+  let opts = {};
+  if (doc.template_id) {
+    const tv = await q1<{ mapping: { pdf?: object } }>(
+      "SELECT mapping FROM template_versions WHERE template_id=$1 AND ($2::int IS NULL OR version=$2) ORDER BY version DESC LIMIT 1",
+      [doc.template_id, doc.template_version],
+    );
+    opts = tv?.mapping?.pdf ?? {};
+  }
+  try {
+    const pdf = await toPdf(src.data, ext, opts);
+    const name = src.meta.original_name.replace(/\.[^.]+$/, ".pdf");
+    await tx(async (c) => {
+      const f = await saveFile(pdf, name, "application/pdf", c);
+      await q("UPDATE documents SET pdf_file_id=$2, updated_at=now() WHERE id=$1 AND pdf_file_id IS NULL", [id, f.id], c);
+      await q("UPDATE document_versions SET pdf_file_id=$2 WHERE document_id=$1 AND source_file_id=$3 AND pdf_file_id IS NULL", [id, f.id, doc.source_file_id], c);
+    });
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
 }
 
 /**

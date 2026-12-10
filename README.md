@@ -26,7 +26,27 @@
 
 > ЭСФ: приложение только готовит и проверяет данные для ИС ЭСФ. Сам PDF официальной ЭСФ не является.
 
-## Запуск через Docker (рекомендуется)
+## Бесплатное размещение: Netlify + Neon (рекомендуется)
+
+Сайт и сервер работают на Netlify Free, база данных на Neon Free (Postgres), оригиналы в вашем Google Drive.
+Шаблоны, PDF и исходники хранятся в базе, поэтому ничего не теряется при перезапуске или новом деплое.
+LibreOffice на бесплатном хостинге нет, поэтому PDF (и конвертация DOC/XLS) делается через ваш подключённый
+Google аккаунт: временная копия создаётся в «Моём диске», экспортируется в PDF и сразу удаляется.
+
+1. [Neon](https://console.neon.tech/signup): новый проект, регион **AWS US East 2 (Ohio)**,
+   скопируйте Connection string.
+2. [Netlify](https://app.netlify.com/start): Import from Git → GitHub → этот репозиторий, ветка `main`.
+   Настройки сборки берутся из `netlify.toml`. В Environment variables добавьте `DATABASE_URL`
+   (строка из Neon) и нажмите Deploy.
+3. Google OAuth (см. ниже) с redirect URI `https://<ваш-сайт>.netlify.app/api/google/callback`,
+   затем добавьте в Netlify `GOOGLE_CLIENT_ID` и `GOOGLE_CLIENT_SECRET` и перезапустите деплой.
+
+Адрес сайта Netlify передаёт приложению сам (`URL`). Ключ шифрования токенов Google по умолчанию выводится
+из `GOOGLE_CLIENT_SECRET`; можно задать отдельный `APP_ENCRYPTION_KEY`.
+Лимиты бесплатного Netlify: 300 кредитов в месяц (один production-деплой = 15 кредитов), запрос до 10 секунд;
+поэтому сайт сохраняет документ в Drive отдельным коротким запросом после генерации.
+
+## Запуск через Docker (свой сервер)
 
 ```bash
 cp .env.example .env
@@ -69,6 +89,10 @@ npm run build && npm start
    проверьте привязку компаний к папкам → «Синхронизировать».
 7. Реестр → выберите существующую таблицу или подтвердите создание новой.
 
+Чтобы доступ не истекал через 7 дней, на экране OAuth consent screen нажмите **Publish app**
+(для личного использования проверка Google не нужна; при входе будет предупреждение «Google hasn't verified this app» →
+«Advanced» → «Go to …»).
+
 Пароль Google приложение никогда не запрашивает: вход идёт на странице Google.
 
 ## Резервные копии
@@ -77,7 +101,8 @@ npm run build && npm start
 DATABASE_URL=... DATA_DIR=... npm run backup -- /path/to/backups
 ```
 
-Создаёт дамп БД (`pg_dump`) и архив файлов. Восстановление: `pg_restore -d $DATABASE_URL db-*.dump`
+На сайте: Настройки → «Полная копия с файлами» (JSON со всеми данными и файлами). На своём сервере скрипт выше
+создаёт дамп БД (`pg_dump`) и архив файлов. Восстановление: `pg_restore -d $DATABASE_URL db-*.dump`
 и распаковка архива в `DATA_DIR`. Оригиналы документов также лежат в Google Drive.
 
 ## Разработка

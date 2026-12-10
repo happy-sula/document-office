@@ -155,14 +155,28 @@ export function DocumentEditor({ mode, docId, initial }: { mode: "new" | "draft"
     }
   }
 
+  /** Second short request: save to Google Drive and the registry. */
+  async function pushToDrive(id: string): Promise<string> {
+    try {
+      const d = await apiFetch<{ status: string; error?: string }>(`/api/documents/${id}/drive`, { method: "POST" });
+      if (d.status === "synced") return ", сохранён в Google Drive";
+      if (d.status === "conflict") return ", в Drive сохранён отдельным файлом (оригинал был изменён)";
+      if (d.status === "pending") return ". Google Drive не подключён — отправите позже";
+      return d.error ? `. Drive: ${d.error}` : "";
+    } catch (e) {
+      return `. Drive: ${(e as Error).message}`;
+    }
+  }
+
   async function generate() {
     if (!validate(true)) return;
     if (mode === "revise") {
       if (!reason.trim()) return setErrors(["Укажите причину изменения — будет создана новая версия"]);
       setBusy("generate");
       try {
-        const r = await apiFetch<{ version: number; drive: { status: string; error?: string } }>(`/api/documents/${docId}/revise`, { method: "POST", json: { data: payload(), reason } });
-        toast.ok(`Сохранена версия ${r.version}${r.drive?.status === "synced" ? ", Drive обновлён" : r.drive?.status === "conflict" ? " — в Drive сохранена отдельным файлом (конфликт)" : ""}`);
+        const r = await apiFetch<{ version: number; pdf: { ok: boolean; error?: string } }>(`/api/documents/${docId}/revise?drive=0`, { method: "POST", json: { data: payload(), reason } });
+        const drive = r.pdf?.ok ? await pushToDrive(docId!) : `. PDF: ${r.pdf?.error}`;
+        toast.ok(`Сохранена версия ${r.version}${drive}`);
         router.push(`/documents/${docId}`);
       } catch (e) {
         toast.err(e);
@@ -175,12 +189,9 @@ export function DocumentEditor({ mode, docId, initial }: { mode: "new" | "draft"
     if (!id) return;
     setBusy("generate");
     try {
-      const r = await apiFetch<{ number: string; drive: { status: string; error?: string; note?: string } }>(`/api/documents/${id}/finalize`, { method: "POST" });
-      const ds = r.drive?.status;
-      toast.ok(
-        `Документ №${r.number} сформирован` +
-          (ds === "synced" ? " и сохранён в Google Drive" : ds === "pending" ? ". Google Drive не подключён — отправите позже" : ds === "error" ? `. Drive: ${r.drive.error}` : ds === "conflict" ? ". В Drive сохранён отдельным файлом" : ""),
-      );
+      const r = await apiFetch<{ number: string; pdf: { ok: boolean; error?: string } }>(`/api/documents/${id}/finalize?drive=0`, { method: "POST" });
+      const drive = r.pdf?.ok ? await pushToDrive(id) : `. PDF пока не создан: ${r.pdf?.error}`;
+      toast.ok(`Документ №${r.number} сформирован${drive}`);
       router.push(`/documents/${id}`);
     } catch (e) {
       toast.err(e);

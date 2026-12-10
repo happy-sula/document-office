@@ -85,10 +85,13 @@ export default function SettingsPage() {
         <Card title="Резервная копия">
           <div className="space-y-2 p-4 text-sm">
             <p className="text-muted">
-              JSON со всеми компаниями, клиентами, шаблонами (метаданные), документами и историей. Файлы хранятся в каталоге данных сервера и в Google Drive. Для полной копии БД используйте pg_dump (см. README).
+              JSON со всеми компаниями, клиентами, шаблонами, документами и историей. Полная копия включает и сами файлы (шаблоны, PDF); оригиналы также лежат в Google Drive.
             </p>
             <a className="inline-flex h-9 items-center rounded-md border border-line px-3 text-sm hover:bg-surface" href="/api/settings/backup">
-              Скачать резервную копию
+              Скачать данные
+            </a>{" "}
+            <a className="inline-flex h-9 items-center rounded-md border border-line px-3 text-sm hover:bg-surface" href="/api/settings/backup?files=1">
+              Полная копия с файлами
             </a>
           </div>
         </Card>
