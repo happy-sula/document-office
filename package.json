@@ -6,7 +6,10 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "backup": "sh scripts/backup.sh"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

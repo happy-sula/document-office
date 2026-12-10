@@ -73,5 +73,15 @@ export function suggestForText(text: string): string | null {
     changed = true;
     return `${a}{{items_count}}`;
   });
+  // already-filled sample amounts: "на сумму 0 KZT", "на сумму 14 000,00 тенге"
+  s = s.replace(/(на сумму\s+)\d(?:[\d\s ]*\d)?(?:[.,]\d{1,2})?(\s*(?:KZT|тенге|₸))/i, (_m, a, b) => {
+    changed = true;
+    return `${a}{{total_amount}}${b}`;
+  });
+  // "Всего к оплате: ноль тенге 00 тиын" (sample amount in words)
+  s = s.replace(/((?:Всего|Итого)\s+к оплате:?\s*)(?!\{\{)[а-яё\s-]+?\s+тенге\s+\d{2}\s+тиын/i, (_m, a) => {
+    changed = true;
+    return `${a}{{amount_words}}`;
+  });
   return changed ? s : null;
 }

@@ -19,12 +19,12 @@ export function docTypeLabel(id: string, form: "label" | "plural" | "short" | "f
 /** Guess a document type from a file name such as "АВР №110 от 09.12.2026 - ТОО X.xlsx" */
 export function guessDocType(name: string): DocType | null {
   const n = name.toLowerCase();
-  if (/сч[её]т[\s-]*фактур/.test(n) || /\bэсф\b/.test(n)) return "esf";
-  if (/сч[её]т на оплату|^сч[её]т\b|\bсч[её]т\s*№/.test(n)) return "invoice";
-  if (/\bавр\b|акт выполненных|акт оказанных/.test(n)) return "avr";
+  if (/сч[её]т[\s-]*фактур/.test(n) || /(?<![а-яёәіңғүұқөһa-z0-9])эсф(?![а-яёәіңғүұқөһa-z0-9])/.test(n)) return "esf";
+  if (/сч[её]т на оплату|^сч[её]т(?![а-яёәіңғүұқөһa-z0-9])|(?<![а-яёәіңғүұқөһa-z0-9])сч[её]т\s*№/.test(n)) return "invoice";
+  if (/(?<![а-яёәіңғүұқөһa-z0-9])авр(?![а-яёәіңғүұқөһa-z0-9])|акт выполненных|акт оказанных/.test(n)) return "avr";
   if (/накладн/.test(n)) return "waybill";
   if (/договор/.test(n)) return "contract";
-  if (/\bкп\b|коммерческое предложение/.test(n)) return "offer";
+  if (/(?<![а-яёәіңғүұқөһa-z0-9])кп(?![а-яёәіңғүұқөһa-z0-9])|коммерческое предложение/.test(n)) return "offer";
   return null;
 }
 

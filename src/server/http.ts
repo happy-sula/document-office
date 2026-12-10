@@ -38,9 +38,9 @@ export function errorResponse(e: unknown): NextResponse {
     );
   }
   const pgCode = (e as { code?: string })?.code;
-  if (pgCode === "23505") return NextResponse.json({ error: "Такая запись уже существует (дубликат)", details: (e as Error).message }, { status: 409 });
+  if (pgCode === "23505") return NextResponse.json({ error: "Такая запись уже существует (дубликат)" }, { status: 409 });
   console.error(e);
-  return NextResponse.json({ error: "Внутренняя ошибка сервера", details: (e as Error)?.message }, { status: 500 });
+  return NextResponse.json({ error: "Внутренняя ошибка сервера", details: process.env.NODE_ENV === "production" ? undefined : (e as Error)?.message }, { status: 500 });
 }
 
 /** Wrap an authenticated API handler: session check, CSRF/origin check, error mapping. */

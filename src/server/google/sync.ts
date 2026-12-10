@@ -28,7 +28,7 @@ export function normName(s: string): string {
   return s
     .toLowerCase()
     .replace(/[әіұүқғңөһёй]/g, (ch) => KZ_MAP[ch] || ch)
-    .replace(/\b(ип|тоо|ао|чк|оо)\b/g, "")
+    .replace(/(?<![а-яёәіңғүұқөһa-z0-9])(ип|тоо|ао|чк|оо)(?![а-яёәіңғүұқөһa-z0-9])/g, "")
     .replace(/[^a-zа-я0-9]+/g, "");
 }
 

@@ -1,0 +1,32 @@
+# Запуск: заполните .env (см. .env.example), затем `docker compose up -d --build`
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: docoffice
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-docoffice}
+      POSTGRES_DB: docoffice
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U docoffice"]
+      interval: 5s
+      retries: 10
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://docoffice:${POSTGRES_PASSWORD:-docoffice}@db:5432/docoffice
+      DATA_DIR: /data
+    volumes:
+      - appdata:/data
+    ports:
+      - "3000:3000"
+volumes:
+  pgdata:
+  appdata:

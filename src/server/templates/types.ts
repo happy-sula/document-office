@@ -14,7 +14,7 @@ export type TemplateMapping = {
   items?: { sheet: string; row: number; columns: Record<string, string> };
   /** DOCX: literal text -> expression */
   replacements?: { find: string; expr: string }[];
-  pdf?: { fitWidth?: boolean; orientation?: "auto" | "portrait" | "landscape" };
+  pdf?: { fitWidth?: boolean; onePage?: boolean; orientation?: "auto" | "portrait" | "landscape" };
 };
 
 export type DetectedField = {

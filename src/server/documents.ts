@@ -354,25 +354,28 @@ export const listSchema = z.object({
 
 export async function listDocuments(raw: Record<string, string | undefined>) {
   const f = listSchema.parse(Object.fromEntries(Object.entries(raw).filter(([, v]) => v !== undefined && v !== "")));
-  const where: string[] = [];
-  const p: unknown[] = [];
-  const add = (sql: string, v: unknown) => {
-    p.push(v);
-    where.push(sql.replace("?", `$${p.length}`));
+  const build = (includeType: boolean) => {
+    const where: string[] = [];
+    const p: unknown[] = [];
+    const add = (sql: string, v: unknown) => {
+      p.push(v);
+      where.push(sql.replace("?", `$${p.length}`));
+    };
+    if (f.company_id) add("d.company_id=?", f.company_id);
+    if (includeType && f.doc_type) add("d.doc_type=?", f.doc_type);
+    if (f.status) add("d.status=?", f.status);
+    if (f.source) add("d.source=?", f.source);
+    if (f.date_from) add("d.doc_date>=?", f.date_from);
+    if (f.date_to) add("d.doc_date<=?", f.date_to);
+    if (f.number) add("d.number ILIKE ?", `%${f.number.trim()}%`);
+    if (f.client) add("d.client_name ILIKE ?", `%${f.client.trim()}%`);
+    if (f.q) {
+      p.push(`%${f.q.trim()}%`);
+      const i = p.length;
+      where.push(`(d.client_name ILIKE $${i} OR d.number ILIKE $${i} OR d.title ILIKE $${i} OR d.client_bin ILIKE $${i} OR co.short_name ILIKE $${i})`);
+    }
+    return { w: where.length ? "WHERE " + where.join(" AND ") : "", p };
   };
-  if (f.company_id) add("d.company_id=?", f.company_id);
-  if (f.doc_type) add("d.doc_type=?", f.doc_type);
-  if (f.status) add("d.status=?", f.status);
-  if (f.source) add("d.source=?", f.source);
-  if (f.date_from) add("d.doc_date>=?", f.date_from);
-  if (f.date_to) add("d.doc_date<=?", f.date_to);
-  if (f.number) add("d.number ILIKE ?", `%${f.number.trim()}%`);
-  if (f.client) add("(d.client_name ILIKE ? )", `%${f.client.trim()}%`);
-  if (f.q) {
-    p.push(`%${f.q.trim()}%`);
-    const i = p.length;
-    where.push(`(d.client_name ILIKE $${i} OR d.number ILIKE $${i} OR d.title ILIKE $${i} OR d.client_bin ILIKE $${i} OR co.short_name ILIKE $${i})`);
-  }
   const order = {
     date_desc: "d.doc_date DESC, d.number_int DESC NULLS LAST, d.created_at DESC",
     date_asc: "d.doc_date ASC, d.number_int ASC NULLS LAST",
@@ -382,10 +385,10 @@ export async function listDocuments(raw: Record<string, string | undefined>) {
     total_asc: "d.total ASC",
     created_desc: "d.created_at DESC",
   }[f.sort];
-  const w = where.length ? "WHERE " + where.join(" AND ") : "";
+  const { w, p } = build(true);
   const rows = await q(
     `SELECT d.id, d.doc_type, d.number, d.doc_date, d.status, d.payment_status, d.avr_status, d.source, d.total::text, d.client_name, d.client_bin, d.title,
-            d.company_id, co.short_name AS company_name, d.sync_status, d.drive_web_link, d.drive_pdf_web_link, d.drive_file_id, d.pdf_file_id, d.created_at
+            d.company_id, co.short_name AS company_name, d.sync_status, d.drive_web_link, d.drive_pdf_web_link, d.drive_file_id, d.drive_pdf_file_id, d.pdf_file_id, d.created_at
      FROM documents d JOIN companies co ON co.id=d.company_id ${w} ORDER BY ${order} LIMIT ${f.limit} OFFSET ${f.offset}`,
     p,
   );
@@ -393,7 +396,12 @@ export async function listDocuments(raw: Record<string, string | undefined>) {
     `SELECT count(*)::text total, coalesce(sum(d.total) FILTER (WHERE d.status<>'cancelled'),0)::text sum FROM documents d JOIN companies co ON co.id=d.company_id ${w}`,
     p,
   );
-  return { rows, total: Number(agg?.total || 0), sum: agg?.sum || "0" };
+  const nt = build(false);
+  const byType = await q<{ doc_type: string; n: number }>(
+    `SELECT d.doc_type, count(*)::int n FROM documents d JOIN companies co ON co.id=d.company_id ${nt.w} GROUP BY d.doc_type`,
+    nt.p,
+  );
+  return { rows, total: Number(agg?.total || 0), sum: agg?.sum || "0", byType };
 }
 
 export async function getDocument(id: string) {

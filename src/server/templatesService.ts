@@ -192,7 +192,7 @@ const mappingSchema = z.object({
     .nullable()
     .transform((v) => v ?? undefined),
   replacements: z.array(z.object({ find: z.string().min(1).max(500), expr: z.string().max(2000) })).optional(),
-  pdf: z.object({ fitWidth: z.boolean().optional(), orientation: z.enum(["auto", "portrait", "landscape"]).optional() }).optional(),
+  pdf: z.object({ fitWidth: z.boolean().optional(), onePage: z.boolean().optional(), orientation: z.enum(["auto", "portrait", "landscape"]).optional() }).optional(),
 });
 
 export async function updateTemplate(id: string, input: unknown, userId: string) {

@@ -332,7 +332,7 @@ export function mappingFromDetection(d: DetectionResult): TemplateMapping {
     if (f.kind === "item") continue;
     if (f.suggestion && f.suggestion !== f.text) cells[`${f.sheet}!${f.ref}`] = f.suggestion;
   }
-  return { format: "xlsx", cells, items: d.items ?? undefined, pdf: { fitWidth: true, orientation: "auto" } };
+  return { format: "xlsx", cells, items: d.items ?? undefined, pdf: { fitWidth: true, onePage: true, orientation: "auto" } };
 }
 
 // ---------- render ----------
@@ -525,13 +525,13 @@ export async function renderXlsx(buf: Buffer, mapping: TemplateMapping, ctx: Ren
       if (/<pageSetup\b/.test(xml)) {
         xml = xml.replace(/<pageSetup\b([^>]*?)\/>/, (_m, a) => {
           let na = setAttr(a, "fitToWidth", "1");
-          na = setAttr(na, "fitToHeight", "0");
+          na = setAttr(na, "fitToHeight", pdf.onePage ? "1" : "0");
           if (!attr(na, "paperSize")) na = setAttr(na, "paperSize", "9");
           if (orientation) na = setAttr(na, "orientation", orientation);
           return `<pageSetup${na}/>`;
         });
       } else {
-        const ps = `<pageSetup paperSize="9" fitToWidth="1" fitToHeight="0"${orientation ? ` orientation="${orientation}"` : ""}/>`;
+        const ps = `<pageSetup paperSize="9" fitToWidth="1" fitToHeight="${pdf.onePage ? 1 : 0}"${orientation ? ` orientation="${orientation}"` : ""}/>`;
         if (/<pageMargins\b[^>]*\/>/.test(xml)) xml = xml.replace(/(<pageMargins\b[^>]*\/>)/, `$1${ps}`);
         else xml = xml.replace(/<\/sheetData>/, `</sheetData>${ps}`);
       }

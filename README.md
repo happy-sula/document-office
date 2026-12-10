@@ -1,36 +1,93 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Document Office
 
-## Getting Started
+Веб-приложение для подготовки и хранения бухгалтерских документов нескольких компаний (ИП/ТОО, Казахстан):
+счета на оплату, АВР (форма Р-1), накладные, договоры, КП, подготовка данных для ИС ЭСФ.
+Документы формируются из **ваших собственных шаблонов** (XLSX/DOCX) с сохранением оформления, а
+оригиналы складываются в вашу существующую структуру Google Drive.
 
-First, run the development server:
+## Что умеет
+
+- Несколько независимых компаний: свои реквизиты, логотип, шаблоны, нумерация, папка Google Drive.
+- Библиотека шаблонов: загрузка XLSX/XLSM/DOCX/DOC (DOC/XLS конвертируются), автоопределение полей
+  («[Наименование заказчика]», «___», «__.__.____», строка позиций), ручная правка соответствий.
+- Мастер создания: компания → тип → шаблон → заказчик (справочник) → позиции; суммы и сумма прописью
+  считаются автоматически, предпросмотр PDF перед сохранением.
+- Атомарная нумерация по компании и типу (префикс/суффикс, сброс по году, ручной номер с проверкой
+  дубликатов, номера отменённых документов не переиспользуются). АВР на основании счёта получает тот же номер.
+- Каталог: компания → тип, совместные фильтры (период, номер, заказчик, статус), карточка документа с
+  PDF, статусами, историей и версиями. Документы из Google Drive видны в каталоге как «импорт».
+- Google Drive (OAuth 2.0): поиск существующей структуры («компания → №110 — Клиент → файлы»),
+  привязка компаний к папкам, сохранение PDF и исходника, новые ревизии вместо дублей.
+  Новые папки создаются только если это включено в настройках компании.
+- Google Sheets «Реестр документов»: подключение существующей таблицы, добавление/обновление строк
+  без дублей. Новая таблица создаётся только по явному подтверждению.
+- Безопасность: вход по паролю (bcrypt), сессии в БД, httpOnly cookie, защита от CSRF, ограничение
+  попыток входа, токены Google шифруются AES-256-GCM, журнал действий.
+
+> ЭСФ: приложение только готовит и проверяет данные для ИС ЭСФ. Сам PDF официальной ЭСФ не является.
+
+## Запуск через Docker (рекомендуется)
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+cp .env.example .env
+# заполните APP_URL, APP_ENCRYPTION_KEY (openssl rand -hex 32), POSTGRES_PASSWORD,
+# GOOGLE_CLIENT_ID и GOOGLE_CLIENT_SECRET
+docker compose up -d --build
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Откройте `APP_URL`, при первом входе создайте учётную запись администратора.
+Миграции БД применяются автоматически. Файлы хранятся в томе `appdata` (`/data`).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Для работы в интернете поставьте перед приложением HTTPS (Caddy/nginx/хостинг с TLS) и укажите
+`APP_URL=https://ваш-домен`, тогда cookie помечаются `Secure`.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Запуск без Docker
 
-## Learn More
+Нужны Node.js 22, PostgreSQL 14+ и LibreOffice (`soffice`) для PDF.
 
-To learn more about Next.js, take a look at the following resources:
+```bash
+npm ci
+cp .env.example .env.local   # заполните переменные
+npm run build && npm start
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Настройка Google (Drive + Sheets)
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+1. [Google Cloud Console](https://console.cloud.google.com/) → создайте проект.
+2. APIs & Services → Library → включите **Google Drive API** и **Google Sheets API**.
+3. OAuth consent screen → тип **External**, добавьте свой Gmail в **Test users**.
+   В режиме Testing Google выдаёт токен на 7 дней. Для постоянной работы опубликуйте приложение
+   (Publish app); для личного использования проверка Google не обязательна, будет предупреждение
+   «приложение не проверено».
+4. Credentials → Create credentials → **OAuth client ID** → Web application.
+   Authorized redirect URI: `${APP_URL}/api/google/callback`
+   (например `https://docs.example.kz/api/google/callback`).
+5. Client ID и Client Secret запишите **в переменные окружения сервера**
+   (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`) и перезапустите приложение.
+   Не вставляйте секрет в чаты, код или репозиторий.
+6. В приложении: Google Drive → «Подключить Google» → выберите корневую папку («Доки доки») →
+   проверьте привязку компаний к папкам → «Синхронизировать».
+7. Реестр → выберите существующую таблицу или подтвердите создание новой.
 
-## Deploy on Vercel
+Пароль Google приложение никогда не запрашивает: вход идёт на странице Google.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Резервные копии
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```bash
+DATABASE_URL=... DATA_DIR=... npm run backup -- /path/to/backups
+```
+
+Создаёт дамп БД (`pg_dump`) и архив файлов. Восстановление: `pg_restore -d $DATABASE_URL db-*.dump`
+и распаковка архива в `DATA_DIR`. Оригиналы документов также лежат в Google Drive.
+
+## Разработка
+
+```bash
+npm run dev        # dev-сервер
+npm test           # модульные тесты (суммы, сумма прописью, разбор имён Drive, поля шаблонов)
+npm run typecheck
+npm run lint
+```
+
+Структура: `src/app` — страницы и API, `src/server` — бизнес-логика (документы, нумерация,
+шаблоны XLSX/DOCX, Google), `db/` — SQL-миграции.
