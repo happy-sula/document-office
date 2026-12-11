@@ -204,18 +204,55 @@ export async function readRegistry(limit = 500) {
 }
 
 /** Push all site documents that are not yet in the registry (idempotent). */
+/** Write all documents (site + imported from Drive) to the registry in a few batched requests, without duplicates. */
 export async function syncRegistryAll() {
-  const docs = await q<{ id: string }>("SELECT id FROM documents WHERE source='site' AND status<>'draft' ORDER BY created_at");
-  let n = 0;
+  const conn = await getConnection();
+  if (!conn.registry_spreadsheet_id || !conn.registry_sheet_name) return { synced: 0, errors: ["Реестр не подключён"] };
+  const map = conn.registry_columns || {};
+  if (map.id === undefined) throw new HttpError(400, "В реестре нет колонки ID документа — переподключите реестр");
+  const docs = await q<{ id: string }>(
+    "SELECT id FROM documents WHERE status<>'draft' ORDER BY company_id, doc_type, doc_date NULLS LAST, number_int NULLS LAST, created_at",
+  );
+  const s = await sheetsApi();
+  const sheet = quoteSheet(conn.registry_sheet_name);
+  const idCol = colLetter(map.id);
+  const ids = await s.spreadsheets.values.get({ spreadsheetId: conn.registry_spreadsheet_id, range: `${sheet}!${idCol}:${idCol}` });
+  const rowOf = new Map((ids.data.values || []).map((r, i) => [String(r[0] || ""), i + 1]));
+  const width = Math.max(...Object.values(map)) + 1;
+  const updates: { range: string; values: string[][] }[] = [];
+  const appends: { id: string; row: string[] }[] = [];
   const errors: string[] = [];
   for (const d of docs) {
     try {
-      await upsertRegistryRow(d.id);
-      n++;
+      const vals = await rowValues(d.id);
+      const existing = rowOf.get(d.id);
+      if (existing) {
+        for (const [k, i] of Object.entries(map)) updates.push({ range: `${sheet}!${colLetter(i)}${existing}`, values: [[String(vals[k] ?? "")]] });
+      } else {
+        const row = new Array(width).fill("");
+        for (const [k, i] of Object.entries(map)) row[i] = String(vals[k] ?? "");
+        appends.push({ id: d.id, row });
+      }
     } catch (e) {
       errors.push((e as Error).message);
-      if (errors.length > 3) break;
     }
   }
-  return { synced: n, errors };
+  for (let i = 0; i < updates.length; i += 2000) {
+    await s.spreadsheets.values.batchUpdate({ spreadsheetId: conn.registry_spreadsheet_id, requestBody: { valueInputOption: "USER_ENTERED", data: updates.slice(i, i + 2000) } });
+  }
+  if (appends.length) {
+    const r = await s.spreadsheets.values.append({
+      spreadsheetId: conn.registry_spreadsheet_id,
+      range: `${sheet}!A1`,
+      valueInputOption: "USER_ENTERED",
+      insertDataOption: "INSERT_ROWS",
+      requestBody: { values: appends.map((a) => a.row) },
+    });
+    const m = /![A-Z]+(\d+)/.exec(r.data.updates?.updatedRange || "");
+    const first = m ? Number(m[1]) : null;
+    for (let i = 0; i < appends.length; i++) {
+      await q("UPDATE documents SET registry_row=$2, registry_synced_at=now() WHERE id=$1", [appends[i].id, first ? first + i : null]);
+    }
+  }
+  return { synced: docs.length - errors.length, appended: appends.length, updated: rowOf.size ? docs.length - appends.length : 0, errors: errors.slice(0, 5) };
 }
