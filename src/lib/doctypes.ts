@@ -20,7 +20,7 @@ export function docTypeLabel(id: string, form: "label" | "plural" | "short" | "f
 export function guessDocType(name: string): DocType | null {
   const n = name.toLowerCase();
   if (/сч[её]т[\s-]*фактур/.test(n) || /(?<![а-яёәіңғүұқөһa-z0-9])эсф(?![а-яёәіңғүұқөһa-z0-9])/.test(n)) return "esf";
-  if (/сч[её]т на оплату|^сч[её]т(?![а-яёәіңғүұқөһa-z0-9])|(?<![а-яёәіңғүұқөһa-z0-9])сч[её]т\s*№/.test(n)) return "invoice";
+  if (/сч[её]та? на оплату|^сч[её]т(?![а-яёәіңғүұқөһa-z0-9])|(?<![а-яёәіңғүұқөһa-z0-9])сч[её]т\s*№/.test(n)) return "invoice";
   if (/(?<![а-яёәіңғүұқөһa-z0-9])авр(?![а-яёәіңғүұқөһa-z0-9])|акт выполненных|акт оказанных/.test(n)) return "avr";
   if (/накладн/.test(n)) return "waybill";
   if (/договор/.test(n)) return "contract";

