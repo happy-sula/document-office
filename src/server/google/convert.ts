@@ -3,6 +3,7 @@ import { Readable } from "node:stream";
 import { drive as gdrive } from "@googleapis/drive";
 import { authedClient } from "./oauth";
 import { GDOC_MIME, GSHEET_MIME } from "./drive";
+import { HttpError } from "../http";
 
 /**
  * Office -> PDF/DOCX/XLSX conversion through the connected Google account (used when the server has no LibreOffice,
@@ -50,6 +51,20 @@ export async function xlsxOrientation(buf: Buffer): Promise<"portrait" | "landsc
 }
 
 export async function convertWithGoogle(input: Buffer, inputExt: string, target: "pdf" | "docx" | "xlsx", opts: PdfOptions = {}): Promise<Buffer> {
+  try {
+    return await convertInner(input, inputExt, target, opts);
+  } catch (e) {
+    if (e instanceof HttpError) throw e;
+    const err = e as { message?: string; response?: { status?: number; data?: unknown } };
+    let detail = err.message || String(e);
+    const data = err.response?.data;
+    if (data && !(data instanceof ArrayBuffer) && !Buffer.isBuffer(data)) detail += ` ${JSON.stringify(data).slice(0, 300)}`;
+    console.error("google convert failed", detail);
+    throw new HttpError(502, `Google не смог сконвертировать файл в ${target.toUpperCase()}: ${detail}`);
+  }
+}
+
+async function convertInner(input: Buffer, inputExt: string, target: "pdf" | "docx" | "xlsx", opts: PdfOptions): Promise<Buffer> {
   const ext = inputExt.toLowerCase().replace(/^\./, "");
   const srcMime = SOURCE_MIME[ext];
   if (!srcMime) throw new Error(`Формат .${ext} не поддерживается для конвертации`);
@@ -84,8 +99,12 @@ export async function convertWithGoogle(input: Buffer, inputExt: string, target:
         bottom_margin: "0.4",
         left_margin: "0.4",
         right_margin: "0.4",
-        gid: "0",
       });
+      // export the first sheet (its id is not always 0 after conversion)
+      const meta = await auth.request<{ sheets?: { properties?: { sheetId?: number } }[] }>({
+        url: `https://sheets.googleapis.com/v4/spreadsheets/${id}?fields=sheets.properties.sheetId`,
+      });
+      params.set("gid", String(meta.data.sheets?.[0]?.properties?.sheetId ?? 0));
       const res = await auth.request<ArrayBuffer>({
         url: `https://docs.google.com/spreadsheets/d/${id}/export?${params}`,
         responseType: "arraybuffer",
