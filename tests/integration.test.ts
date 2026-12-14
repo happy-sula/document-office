@@ -174,6 +174,42 @@ run("Document Office — integration", () => {
     expect(l.rows.map((r) => r.id)).toContain(ids.inv);
   });
 
+  it("payment filter and 'не оплачено' reset keep the payment history", async () => {
+    expect((await documents.listDocuments({ payment: "partial" })).rows.map((r) => r.id)).toContain(ids.inv);
+    expect((await documents.listDocuments({ payment: "paid" })).rows.map((r) => r.id)).not.toContain(ids.inv);
+    await expect(finance.resetPayments(ids.inv, " ", ids.owner)).rejects.toThrow(/причин/i);
+    await finance.resetPayments(ids.inv, "клиент вернул деньги", ids.owner);
+    const d = await db.q1<{ payment_status: string; paid_amount: string }>("SELECT payment_status, paid_amount::text FROM documents WHERE id=$1", [ids.inv]);
+    expect(d).toMatchObject({ payment_status: "unpaid", paid_amount: "0.00" });
+    const ps = await db.q<{ cancelled_at: string | null }>("SELECT cancelled_at FROM payments WHERE document_id=$1", [ids.inv]);
+    expect(ps.length).toBeGreaterThan(0);
+    expect(ps.every((p) => p.cancelled_at)).toBe(true);
+    expect((await documents.listDocuments({ payment: "unpaid" })).rows.map((r) => r.id)).toContain(ids.inv);
+  });
+
+  it("document editing: rename/comment, saved edits do not touch the document until a new version", async () => {
+    const before = await db.q1<{ number: string; total: string; data: { company: unknown } }>("SELECT number, total::text, data FROM documents WHERE id=$1", [ids.inv]);
+    await documents.updateMeta(ids.inv, { title: "Счёт за ремонт", note: "позвонить в пятницу" }, ids.owner);
+    const d = await db.q1<{ title: string; note: string; number: string; title_custom: boolean }>("SELECT title, note, number, title_custom FROM documents WHERE id=$1", [ids.inv]);
+    expect(d).toMatchObject({ title: "Счёт за ремонт", note: "позвонить в пятницу", number: before!.number, title_custom: true });
+    const edit = { company_id: ids.co1, doc_type: "invoice", template_id: ids.tInv, client_id: ids.client, client: { name: "ТОО Новое имя", bin: "", address: "г. Алматы" }, date: "2026-12-14", items: [{ name: "Услуга X", unit: "шт", quantity: "3", unit_price: "25000" }] };
+    await expect(documents.savePending(ids.inv, { ...edit, company_id: ids.co2 }, ids.owner)).rejects.toThrow(/не меняются/);
+    await documents.savePending(ids.inv, edit, ids.owner);
+    const mid = await db.q1<{ total: string; pending_changes: unknown }>("SELECT total::text, pending_changes FROM documents WHERE id=$1", [ids.inv]);
+    expect(mid!.total).toBe(before!.total);
+    expect(mid!.pending_changes).toBeTruthy();
+    await documents.discardPending(ids.inv, ids.owner);
+    expect((await db.q1<{ p: unknown }>("SELECT pending_changes p FROM documents WHERE id=$1", [ids.inv]))!.p).toBeNull();
+    await documents.savePending(ids.inv, edit, ids.owner);
+    await documents.reviseDocument(ids.inv, edit, "исправлено имя", ids.owner);
+    const after = await db.q1<{ number: string; total: string; title: string; pending_changes: unknown; data: { company: unknown; client: { name: string } } }>("SELECT number, total::text, title, pending_changes, data FROM documents WHERE id=$1", [ids.inv]);
+    expect(after).toMatchObject({ number: before!.number, total: "75000.00", title: "Счёт за ремонт", pending_changes: null });
+    expect(after!.data.client.name).toBe("ТОО Новое имя");
+    expect(after!.data.company).toEqual(before!.data.company);
+    const ev = await db.q<{ action: string }>("SELECT action FROM document_events WHERE document_id=$1", [ids.inv]);
+    expect(ev.map((e) => e.action)).toEqual(expect.arrayContaining(["meta", "edit.saved", "edit.discarded", "revised", "payment.reset"]));
+  });
+
   it("roles: access matrix", () => {
     const can = perms.canAccess;
     expect(can("employee", "POST", "/api/documents")).toBe(true);

@@ -305,7 +305,8 @@ export async function reviseDocument(id: string, raw: unknown, reason: string, u
     );
     await q(
       `UPDATE documents SET data=$2, client_id=$3, doc_date=$4, template_id=$5, template_version=$6, source_file_id=$7, pdf_file_id=$8, total=$9, vat_total=$10,
-        client_name=$11, client_bin=$12, title=$13, sync_status='pending', due_date=$14, updated_at=now() WHERE id=$1`,
+        client_name=$11, client_bin=$12, title=CASE WHEN title_custom THEN title ELSE $13 END, sync_status='pending', due_date=$14,
+        pending_changes=NULL, pending_at=NULL, pending_by=NULL, updated_at=now() WHERE id=$1`,
       [id, JSON.stringify(data), client.id, input.date, next.template_id, files.templateVersion, files.src.id, files.pdf.id, totals.total, totals.vat, client.snap.name, client.snap.bin, files.title, input.due_date],
       c,
     );
@@ -316,6 +317,55 @@ export async function reviseDocument(id: string, raw: unknown, reason: string, u
     await audit(userId, "document.revise", "document", id, { version: v!.v }, c);
     return { id, version: v!.v };
   });
+}
+
+/** Title and comment: no effect on the PDF or the number; history keeps the previous values. */
+export const metaSchema = z.object({
+  title: z.string().trim().min(1, "Название не может быть пустым").max(300).optional(),
+  note: z.string().trim().max(5000).optional(),
+});
+export async function updateMeta(id: string, raw: unknown, userId: string) {
+  const m = metaSchema.parse(raw);
+  return tx(async (c) => {
+    const doc = await q1<{ title: string; note: string }>("SELECT title, note FROM documents WHERE id=$1 FOR UPDATE", [id], c);
+    if (!doc) throw notFound("Документ не найден");
+    const changes: Record<string, { from: string; to: string }> = {};
+    if (m.title !== undefined && m.title !== doc.title) changes.title = { from: doc.title, to: m.title };
+    if (m.note !== undefined && m.note !== doc.note) changes.note = { from: doc.note, to: m.note };
+    if (!Object.keys(changes).length) return { ok: true, changed: false };
+    await q(
+      "UPDATE documents SET title=coalesce($2,title), title_custom=title_custom OR $2::text IS NOT NULL, note=coalesce($3,note), updated_at=now() WHERE id=$1",
+      [id, changes.title ? m.title : null, changes.note ? m.note : null],
+      c,
+    );
+    await docEvent(id, userId, "meta", changes, c);
+    await audit(userId, "document.meta", "document", id, { fields: Object.keys(changes) }, c);
+    return { ok: true, changed: true };
+  });
+}
+
+/**
+ * Edits of a final document are first saved as "pending" (the PDF and the document stay as they were);
+ * they become a new version only with "Сформировать новую версию PDF". They can be discarded.
+ */
+export async function savePending(id: string, raw: unknown, userId: string) {
+  const input = draftSchema.parse(raw);
+  return tx(async (c) => {
+    const doc = await q1<DocRow>("SELECT * FROM documents WHERE id=$1 FOR UPDATE", [id], c);
+    if (!doc) throw notFound("Документ не найден");
+    if (doc.status === "draft") throw bad("Черновик сохраняется обычным сохранением");
+    if (doc.source !== "site") throw bad("Документ импортирован из Drive — его оригинал редактируется в Google Drive");
+    if (doc.status === "cancelled") throw bad("Документ отменён — изменять его нельзя");
+    if (input.company_id !== doc.company_id || input.doc_type !== doc.doc_type) throw bad("Компания и тип документа не меняются");
+    await q("UPDATE documents SET pending_changes=$2, pending_at=now(), pending_by=$3 WHERE id=$1", [id, JSON.stringify(input), userId], c);
+    await docEvent(id, userId, "edit.saved", {}, c);
+    return { ok: true };
+  });
+}
+export async function discardPending(id: string, userId: string) {
+  const r = await q("UPDATE documents SET pending_changes=NULL, pending_at=NULL, pending_by=NULL WHERE id=$1 AND pending_changes IS NOT NULL RETURNING id", [id]);
+  if (r.length) await docEvent(id, userId, "edit.discarded", {});
+  return { ok: true, discarded: r.length > 0 };
 }
 
 export const statusSchema = z.object({
@@ -399,6 +449,7 @@ export const listSchema = z.object({
   source: z.enum(["site", "drive_import"]).optional(),
   client_id: z.string().uuid().optional(),
   unpaid: z.enum(["1"]).optional(),
+  payment: z.enum(["paid", "partial", "unpaid"]).optional(),
   date_from: z.string().refine(isIsoDate).optional(),
   date_to: z.string().refine(isIsoDate).optional(),
   number: z.string().max(50).optional(),
@@ -422,6 +473,9 @@ export async function listDocuments(raw: Record<string, string | undefined>) {
     if (includeType && f.doc_type) add("d.doc_type=?", f.doc_type);
     if (f.status) add(`(${EFFECTIVE_STATUS_SQL})=?`, f.status);
     if (f.client_id) add("d.client_id=?", f.client_id);
+    if (f.payment === "paid") where.push("d.doc_type='invoice' AND d.status NOT IN ('draft','cancelled') AND d.payment_status IN ('paid','overpaid')");
+    if (f.payment === "partial") where.push("d.doc_type='invoice' AND d.status NOT IN ('draft','cancelled') AND d.payment_status='partial'");
+    if (f.payment === "unpaid") where.push("d.doc_type='invoice' AND d.status NOT IN ('draft','cancelled') AND d.payment_status='unpaid'");
     if (f.unpaid) where.push("d.doc_type='invoice' AND d.status NOT IN ('draft','cancelled','archived') AND d.payment_status IN ('unpaid','partial')");
     if (f.source) add("d.source=?", f.source);
     if (f.date_from) add("d.doc_date>=?", f.date_from);

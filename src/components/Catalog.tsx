@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { apiFetch, fmtDate, fmtMoney } from "@/lib/client";
 import { DOC_TYPES, STATUSES, docTypeLabel, statusColor, statusLabel, SYNC_LABELS } from "@/lib/doctypes";
+import { PaymentBadge, PaymentSwitch, payTracked } from "./Finance";
+import { useMe } from "./Shell";
 import { Badge, Button, Chips, Empty, Input, Select, Spinner, Tabs, cx, useToast } from "./ui";
 
 export type DocListRow = {
@@ -24,6 +26,8 @@ export type DocListRow = {
   drive_pdf_file_id: string | null;
   pdf_file_id: string | null;
   effective_status?: string;
+  paid_amount?: string | null;
+  manual_paid_reason?: string | null;
 };
 
 const CATALOG_TYPES = ["invoice", "avr", "waybill", "contract", "offer", "esf", "other"];
@@ -51,6 +55,8 @@ type Company = { id: string; short_name: string };
  */
 export function Catalog({ fixedCompanyId, fixedType, compact }: { fixedCompanyId?: string; fixedType?: string; compact?: boolean }) {
   const toast = useToast();
+  const me = useMe();
+  const canPay = Boolean(me?.caps?.["documents.payments"]);
   const [companies, setCompanies] = useState<Company[]>([]);
   const initial = useMemo(() => (typeof window !== "undefined" ? new URLSearchParams(window.location.search) : new URLSearchParams()), []);
   const [company, setCompany] = useState(fixedCompanyId || initial.get("company") || "");
@@ -61,6 +67,7 @@ export function Catalog({ fixedCompanyId, fixedType, compact }: { fixedCompanyId
   const [number, setNumber] = useState(initial.get("number") || "");
   const [status, setStatus] = useState(initial.get("status") || "");
   const [source, setSource] = useState(initial.get("source") || "");
+  const [payment, setPayment] = useState(initial.get("payment") || "");
   const [sort, setSort] = useState(initial.get("sort") || "date_desc");
   const [showFilters, setShowFilters] = useState(Boolean(from || to || number || status || source));
   const [data, setData] = useState<{ rows: DocListRow[]; total: number; sum: string; byType: { doc_type: string; n: number }[] } | null>(null);
@@ -83,6 +90,7 @@ export function Catalog({ fixedCompanyId, fixedType, compact }: { fixedCompanyId
     if (number) p.set("number", number);
     if (status) p.set("status", status);
     if (source) p.set("source", source);
+    if (payment) p.set("payment", payment);
     p.set("sort", sort);
     p.set("limit", String(limit));
     try {
@@ -102,11 +110,12 @@ export function Catalog({ fixedCompanyId, fixedType, compact }: { fixedCompanyId
       if (number) u.set("number", number);
       if (status) u.set("status", status);
       if (source) u.set("source", source);
+      if (payment) u.set("payment", payment);
       if (sort !== "date_desc") u.set("sort", sort);
       window.history.replaceState(null, "", `${window.location.pathname}${u.toString() ? "?" + u : ""}`);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [company, type, qText, from, to, number, status, source, sort, limit, fixedCompanyId]);
+  }, [company, type, qText, from, to, number, status, source, payment, sort, limit, fixedCompanyId]);
 
   useEffect(() => {
     const t = setTimeout(load, qText || number ? 250 : 0);
@@ -149,6 +158,21 @@ export function Catalog({ fixedCompanyId, fixedType, compact }: { fixedCompanyId
             ...CATALOG_TYPES.filter((t) => t !== "other" || counts.other).map((t) => ({ id: t, label: docTypeLabel(t, "plural"), count: counts[t] || 0 })),
           ]}
         />
+      )}
+      {(type === "invoice" || type === "" || fixedType === "invoice") && (
+        <div className="flex flex-wrap items-center gap-1.5 text-sm" role="group" aria-label="Фильтр по оплате">
+          <span className="mr-1 text-xs text-muted">Оплата счетов:</span>
+          {[
+            { id: "", label: "Все", cls: "border-line text-ink", on: "bg-ink text-white border-ink" },
+            { id: "unpaid", label: "Не оплачено", cls: "border-red-200 text-red-700", on: "bg-red-600 text-white border-red-600" },
+            { id: "partial", label: "Частично", cls: "border-amber-200 text-amber-700", on: "bg-amber-500 text-white border-amber-500" },
+            { id: "paid", label: "Оплачено", cls: "border-green-200 text-green-700", on: "bg-green-600 text-white border-green-600" },
+          ].map((c) => (
+            <button key={c.id} type="button" onClick={() => setPayment(c.id)} className={cx("h-7 rounded-full border px-3 text-xs", payment === c.id ? c.on : `bg-white ${c.cls}`)}>
+              {c.label}
+            </button>
+          ))}
+        </div>
       )}
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative min-w-[220px] flex-1">
@@ -218,6 +242,7 @@ export function Catalog({ fixedCompanyId, fixedType, compact }: { fixedCompanyId
                 setNumber("");
                 setStatus("");
                 setSource("");
+                setPayment("");
                 setQText("");
               }}
             >
@@ -227,7 +252,7 @@ export function Catalog({ fixedCompanyId, fixedType, compact }: { fixedCompanyId
         </div>
       )}
 
-      <div className="overflow-hidden rounded-lg border border-line bg-white">
+      <div className="overflow-x-auto rounded-lg border border-line bg-white">
         {loading && !data ? (
           <div className="flex justify-center py-10 text-muted">
             <Spinner />
@@ -253,6 +278,7 @@ export function Catalog({ fixedCompanyId, fixedType, compact }: { fixedCompanyId
                   <th className="px-3 py-2 font-medium">Заказчик</th>
                   <th className="px-3 py-2 text-right font-medium">Сумма</th>
                   <th className="px-3 py-2 font-medium">Статус</th>
+                  <th className="px-3 py-2 font-medium">Оплата</th>
                   <th className="px-3 py-2 text-right font-medium">Действия</th>
                 </tr>
               </thead>
@@ -260,7 +286,13 @@ export function Catalog({ fixedCompanyId, fixedType, compact }: { fixedCompanyId
                 {data.rows.map((r) => {
                   const pdf = pdfHref(r);
                   return (
-                    <tr key={r.id} className="border-b border-line last:border-0 hover:bg-surface/60">
+                    <tr
+                      key={r.id}
+                      className={cx(
+                        "border-b border-line last:border-0 hover:bg-surface/60",
+                        payTracked(r) && (r.payment_status === "paid" || r.payment_status === "overpaid" ? "border-l-4 border-l-green-500" : r.payment_status === "partial" ? "border-l-4 border-l-amber-400" : "border-l-4 border-l-red-400"),
+                      )}
+                    >
                       <td className="px-3 py-2 font-medium tabular">
                         <Link href={`/documents/${r.id}`} className="hover:text-accent">
                           {r.number || "—"}
@@ -272,13 +304,14 @@ export function Catalog({ fixedCompanyId, fixedType, compact }: { fixedCompanyId
                       <td className="max-w-[260px] truncate px-3 py-2" title={r.client_name}>
                         {r.client_name || "—"}
                       </td>
-                      <td className="px-3 py-2 text-right tabular">{Number(r.total) ? fmtMoney(r.total) : <span className="text-muted">—</span>}</td>
+                      <td className="whitespace-nowrap px-3 py-2 text-right tabular">{Number(r.total) ? fmtMoney(r.total) : <span className="text-muted">—</span>}</td>
                       <td className="px-3 py-2">
                         <div className="flex items-center gap-1">
                           <StatusBadge status={r.effective_status || r.status} />
                           {r.source === "drive_import" && <Badge color="slate" title="Импортирован из Google Drive">Drive</Badge>}
                         </div>
                       </td>
+                      <td className="px-3 py-2">{payTracked(r) ? <PaymentSwitch d={r} compact canEdit={canPay} onChange={load} /> : <span className="text-muted">—</span>}</td>
                       <td className="px-3 py-2 text-right">
                         <div className="flex justify-end gap-1">
                           {pdf && (
@@ -312,7 +345,10 @@ export function Catalog({ fixedCompanyId, fixedType, compact }: { fixedCompanyId
                         {fmtDate(r.doc_date)} · {r.client_name || "—"}
                         {!fixedCompanyId && ` · ${r.company_name}`}
                       </span>
-                      <StatusBadge status={r.effective_status || r.status} />
+                      <span className="flex shrink-0 gap-1">
+                        <StatusBadge status={r.effective_status || r.status} />
+                        <PaymentBadge d={r} />
+                      </span>
                     </div>
                   </Link>
                 </li>

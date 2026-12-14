@@ -162,3 +162,22 @@ export const EFFECTIVE_STATUS_SQL = `CASE
   WHEN d.doc_type='invoice' AND d.due_date IS NOT NULL AND d.due_date < (now() AT TIME ZONE 'Asia/Almaty')::date THEN 'overdue'
   WHEN d.doc_type='invoice' AND d.payment_status='partial' THEN 'partial'
   ELSE d.status END`;
+
+/** "Не оплачено": cancels every active payment of the document (with a reason) and withdraws a manual confirmation. */
+export async function resetPayments(docId: string, reason: string, userId: string) {
+  if (!reason.trim()) throw bad("Укажите причину снятия оплаты");
+  return tx(async (c) => {
+    const d = await q1<{ doc_type: string }>("SELECT doc_type FROM documents WHERE id=$1 FOR UPDATE", [docId], c);
+    if (!d) throw notFound("Документ не найден");
+    const cancelled = await q<{ id: string; amount: string }>(
+      "UPDATE payments SET cancelled_at=now(), cancel_reason=$2 WHERE document_id=$1 AND cancelled_at IS NULL RETURNING id, amount::text",
+      [docId, reason.trim()],
+      c,
+    );
+    await q("UPDATE documents SET manual_paid_reason=NULL, manual_paid_at=NULL WHERE id=$1", [docId], c);
+    await docEvent(docId, userId, "payment.reset", { reason, cancelled: cancelled.length }, c);
+    await audit(userId, "document.payment_reset", "document", docId, { reason, payments: cancelled.map((p) => p.id) }, c);
+    await recalcDocument(docId, c, userId);
+    return { ok: true, cancelled: cancelled.length };
+  });
+}

@@ -16,3 +16,10 @@ ALTER TABLE companies ADD COLUMN IF NOT EXISTS bank_accounts jsonb NOT NULL DEFA
 -- Clients: actual address and КБе (filled by "Импортировать реквизиты"; empty for existing clients).
 ALTER TABLE clients ADD COLUMN IF NOT EXISTS actual_address text NOT NULL DEFAULT '';
 ALTER TABLE clients ADD COLUMN IF NOT EXISTS kbe text NOT NULL DEFAULT '';
+
+-- Documents: comment, renamed title, saved-but-not-yet-generated edits of a final document.
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS note text NOT NULL DEFAULT '';
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS title_custom boolean NOT NULL DEFAULT false;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS pending_changes jsonb;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS pending_at timestamptz;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS pending_by uuid REFERENCES users(id);

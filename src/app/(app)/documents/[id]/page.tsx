@@ -4,9 +4,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { use, useCallback, useEffect, useState } from "react";
 import { apiFetch, fmtDate, fmtDateTime, fmtMoney } from "@/lib/client";
-import { AVR_LABELS, PAYMENT_LABELS, STATUSES, docTypeLabel } from "@/lib/doctypes";
+import { AVR_LABELS, STATUSES, docTypeLabel } from "@/lib/doctypes";
 import { Badge, Button, Card, LinkButton, Modal, PageHeader, Spinner, confirmAction, useToast } from "@/components/ui";
 import { StatusBadge, SyncBadge } from "@/components/Catalog";
+import { PaymentCard, PaymentBadge, type Payment } from "@/components/Finance";
+import { MetaCard, QuickEdit, type EditPayload } from "@/components/QuickEdit";
+import { useMe } from "@/components/Shell";
 
 const statusLabel = (v: unknown) => STATUSES.find((x) => x.id === v)?.label ?? String(v ?? "—");
 
@@ -43,6 +46,14 @@ type Doc = {
   basis_document_id: string | null;
   basis_title: string | null;
   created_at: string;
+  template_id: string | null;
+  note?: string;
+  due_date?: string | null;
+  paid_amount?: string | null;
+  manual_paid_reason?: string | null;
+  pending_changes?: EditPayload | null;
+  pending_at?: string | null;
+  payments?: Payment[];
   data: { client?: { name: string; bin: string; address: string }; items?: { name: string; unit: string; quantity: string; unit_price: string }[]; fields?: Record<string, string>; imported_from?: string };
   events: { id: number; action: string; details: Record<string, unknown>; at: string; user_name: string | null }[];
   versions: { id: string; version: number; reason: string; created_at: string; source_file_id: string; pdf_file_id: string | null; drive_file_id: string | null }[];
@@ -63,12 +74,24 @@ const EVENT_LABELS: Record<string, string> = {
   copied: "Скопирован",
   based_on: "Создан на основании",
   used_as_basis: "Использован как основание",
+  meta: "Изменены название/комментарий",
+  "edit.saved": "Сохранены изменения (ещё не в PDF)",
+  "edit.discarded": "Несохранённые в PDF изменения отменены",
+  "payment.add": "Отмечена оплата",
+  "payment.refund": "Возврат оплаты",
+  "payment.cancel": "Оплата отменена",
+  "payment.manual_confirm": "Оплата подтверждена вручную",
+  "payment.manual_withdraw": "Ручное подтверждение снято",
+  payment_status: "Пересчитан статус оплаты",
+  "payment.reset": "Отмечено «Не оплачено»",
 };
 
 export default function DocumentPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const router = useRouter();
   const toast = useToast();
+  const me = useMe();
+  const caps = me?.caps || {};
   const [doc, setDoc] = useState<Doc | null>(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState("");
@@ -132,6 +155,9 @@ export default function DocumentPage({ params }: { params: Promise<{ id: string 
           <span className="flex flex-wrap items-center gap-2">
             {docTypeLabel(doc.doc_type)} №{doc.number || "—"} <StatusBadge status={doc.status} />
             {doc.source === "drive_import" && <Badge color="slate">Импорт из Drive</Badge>}
+            {doc.status === "draft" ? <Badge color="gray">Черновик</Badge> : doc.source === "site" && doc.status !== "cancelled" ? <Badge color="blue">Готовый документ</Badge> : null}
+            {doc.pending_changes && <Badge color="amber">Есть несохранённые в PDF изменения</Badge>}
+            <PaymentBadge d={doc} />
           </span>
         }
         subtitle={`${fmtDate(doc.doc_date)} · ${doc.company_name} → ${doc.client_name || "—"}`}
@@ -159,6 +185,7 @@ export default function DocumentPage({ params }: { params: Promise<{ id: string 
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="space-y-4">
+          <QuickEdit doc={doc} canEdit={Boolean(caps["documents.edit"])} onChange={load} />
           {!pdfUrl && doc.source === "site" && doc.status !== "draft" && doc.source_file_id && (
             <Card title="PDF">
               <div className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm">
@@ -232,7 +259,10 @@ export default function DocumentPage({ params }: { params: Promise<{ id: string 
                       {e.action === "created" && `№${e.details.number}`}
                       {(e.action === "drive.uploaded" || e.action === "drive.conflict") && String(e.details.path || e.details.file || "")}
                       {e.action === "drive.error" && String(e.details.error || "")}
-                      {e.details.note ? ` · ${e.details.note}` : ""}
+                      {e.action === "meta" && Object.keys(e.details).filter((k) => k === "title" || k === "note").map((k) => `${k === "title" ? "название" : "комментарий"}: «${String((e.details[k] as { from?: string })?.from ?? "")}» → «${String((e.details[k] as { to?: string })?.to ?? "")}»`).join("; ")}
+                      {e.details.amount ? `${fmtMoney(String(e.details.amount))}` : ""}
+                      {e.details.reason && e.action !== "revised" && e.action !== "status" ? ` · ${String(e.details.reason)}` : ""}
+                      {e.action !== "meta" && typeof e.details.note === "string" && e.details.note ? ` · ${e.details.note}` : ""}
                     </div>
                   </div>
                   <div className="text-xs text-muted">
@@ -279,7 +309,6 @@ export default function DocumentPage({ params }: { params: Promise<{ id: string 
               {doc.client_bin && <Item k="ИИН/БИН" v={doc.client_bin} />}
               <Item k="Сумма" v={<b>{Number(doc.total) ? fmtMoney(doc.total) : "—"}</b>} />
               {Number(doc.vat_total) > 0 && <Item k="в т.ч. НДС" v={fmtMoney(doc.vat_total)} />}
-              {doc.doc_type === "invoice" && <Item k="Оплата" v={PAYMENT_LABELS[doc.payment_status]} />}
               {["invoice", "avr"].includes(doc.doc_type) && doc.avr_status !== "na" && <Item k="АВР" v={AVR_LABELS[doc.avr_status]} />}
               {doc.template_name && <Item k="Шаблон" v={`${doc.template_name} (v${doc.template_version})`} />}
               {doc.basis_document_id && <Item k="Основание" v={<Link className="text-accent" href={`/documents/${doc.basis_document_id}`}>{doc.basis_title}</Link>} />}
@@ -291,19 +320,16 @@ export default function DocumentPage({ params }: { params: Promise<{ id: string 
             {doc.sync_error && <p className="mx-4 mb-3 rounded bg-amber-50 p-2 text-xs text-amber-800">{doc.sync_error}</p>}
           </Card>
 
+          <PaymentCard d={doc} payments={doc.payments || []} onChange={load} canEdit={Boolean(caps["documents.payments"])} />
+          <MetaCard doc={doc} canEdit={Boolean(caps["documents.edit"])} onChange={load} />
           {doc.source === "site" && doc.status !== "draft" && (
             <Card title="Статус">
               <div className="flex flex-wrap gap-1.5 p-4">
-                {STATUSES.filter((s) => s.id !== "draft").map((s) => (
+                {STATUSES.filter((s) => s.id !== "draft" && !(doc.doc_type === "invoice" && s.id === "paid")).map((s) => (
                   <Button key={s.id} size="sm" variant={doc.status === s.id ? "primary" : "secondary"} disabled={busy === "status"} onClick={() => setStatus({ status: s.id })}>
                     {s.label}
                   </Button>
                 ))}
-                {doc.doc_type === "invoice" && (
-                  <Button size="sm" disabled={busy === "status"} onClick={() => setStatus({ payment_status: doc.payment_status === "partial" ? "unpaid" : "partial" })}>
-                    {doc.payment_status === "partial" ? "Снять «частично»" : "Оплачен частично"}
-                  </Button>
-                )}
                 {doc.doc_type === "avr" && (
                   <Button size="sm" disabled={busy === "status"} onClick={() => setStatus({ avr_status: doc.avr_status === "signed" ? "created" : "signed" })}>
                     {doc.avr_status === "signed" ? "АВР не подписан" : "АВР подписан"}
@@ -316,7 +342,7 @@ export default function DocumentPage({ params }: { params: Promise<{ id: string 
           <Card title="Действия">
             <div className="flex flex-col gap-2 p-4">
               {doc.source === "site" && doc.status !== "draft" && (
-                <LinkButton href={`/documents/${id}/edit`}>Изменить (новая версия)</LinkButton>
+                <LinkButton href={`/documents/${id}/edit`}>Полный редактор (новая версия)</LinkButton>
               )}
               <Button onClick={() => copy()} loading={busy === "copy"}>
                 Создать копию
