@@ -59,29 +59,6 @@ export const SYNC_LABELS: Record<string, string> = {
 
 export const PAYMENT_LABELS: Record<string, string> = { unpaid: "Не оплачен", partial: "Частично", paid: "Оплачен", overpaid: "Переплата", na: "—" };
 export const PAY_METHODS: Record<string, string> = { "": "—", cash: "Наличные", card: "Карта", transfer: "Безнал. перевод", kaspi: "Kaspi", other: "Другое" };
-export const EXPENSE_CATEGORY_LABELS: Record<string, string> = {
-  contractor: "Подрядчик",
-  materials: "Материалы",
-  delivery: "Доставка",
-  courier: "Курьер",
-  packaging: "Упаковка",
-  commission: "Комиссия",
-  additional: "Доп. расходы",
-  other: "Прочее",
-};
-export const ORDER_STATUS_LABELS: Record<string, string> = {
-  new: "Новый",
-  pricing: "Расчёт стоимости",
-  awaiting_payment: "Ожидает оплаты",
-  paid: "Оплачен / предоплачен",
-  production: "В производстве",
-  review: "На проверке",
-  ready: "Готов",
-  delivered: "Передан клиенту",
-  closed: "Закрыт",
-  cancelled: "Отменён",
-};
-export const COUNTERPARTY_ROLE_LABELS: Record<string, string> = { client: "Клиент", contractor: "Подрядчик", supplier: "Поставщик" };
 export const AVR_LABELS: Record<string, string> = { none: "Нет АВР", created: "АВР создан", signed: "АВР подписан", na: "—" };
 
 /** Template variables available in documents. */

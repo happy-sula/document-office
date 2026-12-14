@@ -8,7 +8,6 @@ import { q, q1, tx } from "./db";
 import { audit, docEvent } from "./audit";
 import { HttpError, bad, notFound } from "./http";
 import { isIsoDate, todayAlmaty } from "./dates";
-import { orderEvent } from "./orders";
 
 const amount = z
   .union([z.string(), z.number()])
@@ -18,9 +17,7 @@ const amount = z
 export const METHODS = ["", "cash", "card", "transfer", "kaspi", "other"] as const;
 
 export const paymentSchema = z.object({
-  document_id: z.string().uuid().nullable().optional(),
-  order_id: z.string().uuid().nullable().optional(),
-  company_id: z.string().uuid().nullable().optional(),
+  document_id: z.string().uuid(),
   kind: z.enum(["incoming", "refund"]).default("incoming"),
   amount,
   paid_at: z.string().refine(isIsoDate, "Некорректная дата").default(() => todayAlmaty()),
@@ -70,53 +67,35 @@ export async function recalcDocument(docId: string, c: PoolClient, userId?: stri
 
 export async function registerPayment(raw: unknown, userId: string) {
   const p = paymentSchema.parse(raw);
-  if (!p.document_id && !p.order_id) throw bad("Укажите документ или заказ");
   return tx(async (c) => {
-    let companyId = p.company_id ?? null;
-    let orderId = p.order_id ?? null;
-    let counterpartyId: string | null = null;
-    if (p.document_id) {
-      const d = await q1<{ company_id: string; order_id: string | null; client_id: string | null; status: string; doc_type: string }>(
-        "SELECT company_id, order_id, client_id, status, doc_type FROM documents WHERE id=$1",
-        [p.document_id],
-        c,
-      );
-      if (!d) throw notFound("Документ не найден");
-      if (d.status === "draft") throw bad("Сначала сформируйте документ");
-      if (d.status === "cancelled" && p.kind === "incoming") throw bad("Документ отменён — оплату по нему зарегистрировать нельзя");
-      if (orderId && d.order_id && orderId !== d.order_id) throw bad("Документ привязан к другому заказу");
-      companyId = d.company_id;
-      orderId = d.order_id;
-      counterpartyId = d.client_id;
-    } else if (orderId) {
-      const o = await q1<{ company_id: string | null; client_id: string | null; status: string }>("SELECT company_id, client_id, status FROM orders WHERE id=$1", [orderId], c);
-      if (!o) throw notFound("Заказ не найден");
-      if (o.company_id && companyId && o.company_id !== companyId) throw bad("Компания платежа не совпадает с компанией заказа");
-      companyId = companyId ?? o.company_id;
-      counterpartyId = o.client_id;
-    }
-    if (!companyId) throw bad("Выберите компанию (юр. лицо), на счёт которой поступили деньги");
+    const d = await q1<{ company_id: string; status: string; doc_type: string }>("SELECT company_id, status, doc_type FROM documents WHERE id=$1 FOR UPDATE", [p.document_id], c);
+    if (!d) throw notFound("Документ не найден");
+    if (d.status === "draft") throw bad("Сначала сформируйте документ");
+    if (d.status === "cancelled" && p.kind === "incoming") throw bad("Документ отменён — оплату по нему отметить нельзя");
     if (p.kind === "refund") {
       const bal = await q1<{ v: string }>(
-        `SELECT coalesce(sum(CASE WHEN kind='incoming' THEN amount ELSE -amount END),0)::text v FROM payments
-         WHERE cancelled_at IS NULL AND ${p.document_id ? "document_id=$1" : "order_id=$1"}`,
-        [p.document_id ?? orderId],
+        "SELECT coalesce(sum(CASE WHEN kind='incoming' THEN amount ELSE -amount END),0)::text v FROM payments WHERE cancelled_at IS NULL AND document_id=$1",
+        [p.document_id],
         c,
       );
       if (Number(p.amount) > Number(bal?.v || 0) + 1e-9) throw bad("Возврат больше полученной суммы");
     }
-    const row = await q1<{ id: string }>(
-      `INSERT INTO payments(company_id, document_id, order_id, counterparty_id, kind, amount, paid_at, method, reference, note, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
-      [companyId, p.document_id ?? null, orderId, counterpartyId, p.kind, p.amount, p.paid_at, p.method, p.reference, p.note, userId],
+    // protection against a double click: the same payment within a minute is not registered twice
+    const dup = await q1<{ id: string }>(
+      "SELECT id FROM payments WHERE document_id=$1 AND kind=$2 AND amount=$3 AND paid_at=$4 AND cancelled_at IS NULL AND created_at > now() - interval '1 minute'",
+      [p.document_id, p.kind, p.amount, p.paid_at],
       c,
     );
-    if (p.document_id) {
-      await docEvent(p.document_id, userId, p.kind === "refund" ? "payment.refund" : "payment.add", { payment_id: row!.id, amount: p.amount, paid_at: p.paid_at }, c);
-      await recalcDocument(p.document_id, c, userId);
-    }
-    if (orderId) await orderEvent(orderId, userId, p.kind === "refund" ? "payment.refund" : "payment.add", { payment_id: row!.id, amount: p.amount }, c);
-    await audit(userId, p.kind === "refund" ? "payment.refund" : "payment.create", "payment", row!.id, { amount: p.amount, document_id: p.document_id, order_id: orderId }, c);
+    if (dup) throw new HttpError(409, "Такая оплата уже отмечена только что");
+    const row = await q1<{ id: string }>(
+      `INSERT INTO payments(company_id, document_id, kind, amount, paid_at, method, reference, note, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+      [d.company_id, p.document_id, p.kind, p.amount, p.paid_at, p.method, p.reference, p.note, userId],
+      c,
+    );
+    await docEvent(p.document_id, userId, p.kind === "refund" ? "payment.refund" : "payment.add", { payment_id: row!.id, amount: p.amount, paid_at: p.paid_at }, c);
+    await recalcDocument(p.document_id, c, userId);
+    await audit(userId, p.kind === "refund" ? "payment.refund" : "payment.create", "payment", row!.id, { amount: p.amount, document_id: p.document_id }, c);
     return { id: row!.id };
   });
 }
@@ -125,8 +104,8 @@ export async function registerPayment(raw: unknown, userId: string) {
 export async function cancelPayment(id: string, reason: string, userId: string) {
   if (!reason.trim()) throw bad("Укажите причину отмены платежа");
   return tx(async (c) => {
-    const p = await q1<{ id: string; document_id: string | null; order_id: string | null; cancelled_at: string | null; amount: string }>(
-      "SELECT id, document_id, order_id, cancelled_at, amount::text FROM payments WHERE id=$1 FOR UPDATE",
+    const p = await q1<{ id: string; document_id: string | null; cancelled_at: string | null; amount: string }>(
+      "SELECT id, document_id, cancelled_at, amount::text FROM payments WHERE id=$1 FOR UPDATE",
       [id],
       c,
     );
@@ -137,20 +116,19 @@ export async function cancelPayment(id: string, reason: string, userId: string) 
       await docEvent(p.document_id, userId, "payment.cancel", { payment_id: id, amount: p.amount, reason }, c);
       await recalcDocument(p.document_id, c, userId);
     }
-    if (p.order_id) await orderEvent(p.order_id, userId, "payment.cancel", { payment_id: id, amount: p.amount, reason }, c);
     await audit(userId, "payment.cancel", "payment", id, { reason }, c);
     return { ok: true };
   });
 }
 
-export async function listPayments(filter: { document_id?: string; order_id?: string }) {
-  const where = filter.document_id ? "p.document_id=$1" : "p.order_id=$1";
+export async function listPayments(filter: { document_id: string }) {
+  const where = "p.document_id=$1";
   return q(
     `SELECT p.id, p.kind, p.amount::text, p.paid_at, p.method, p.reference, p.note, p.cancelled_at, p.cancel_reason, p.created_at,
             p.document_id, d.number AS document_number, d.doc_type, u.name AS user_name
      FROM payments p LEFT JOIN documents d ON d.id=p.document_id LEFT JOIN users u ON u.id=p.created_by
      WHERE ${where} ORDER BY p.paid_at DESC, p.created_at DESC`,
-    [filter.document_id ?? filter.order_id],
+    [filter.document_id],
   );
 }
 

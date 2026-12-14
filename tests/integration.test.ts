@@ -18,13 +18,11 @@ const urlFor = (name: string) => ADMIN!.replace(/\/[^/?]*(\?|$)/, `/${name}$1`);
 let M: typeof import("../src/server/migrations.generated");
 let documents: typeof import("../src/server/documents");
 let finance: typeof import("../src/server/finance");
-let orders: typeof import("../src/server/orders");
 let clients: typeof import("../src/server/clients");
 let backup: typeof import("../src/server/backup");
-let esf: typeof import("../src/server/esf");
-let reports: typeof import("../src/server/reports");
 let db: typeof import("../src/server/db");
 let perms: typeof import("../src/server/permissions");
+let users: typeof import("../src/server/users");
 
 const ids: Record<string, string> = {};
 
@@ -48,7 +46,7 @@ async function simpleXlsxTemplate(): Promise<Buffer> {
   return zip.generateAsync({ type: "nodebuffer" });
 }
 
-run("Business Office — integration", () => {
+run("Document Office — integration", () => {
   let admin: Pool;
   let p2: Pool;
   beforeAll(async () => {
@@ -82,12 +80,10 @@ run("Business Office — integration", () => {
     db = await import("../src/server/db");
     documents = await import("../src/server/documents");
     finance = await import("../src/server/finance");
-    orders = await import("../src/server/orders");
     clients = await import("../src/server/clients");
     backup = await import("../src/server/backup");
-    esf = await import("../src/server/esf");
-    reports = await import("../src/server/reports");
     perms = await import("../src/server/permissions");
+    users = await import("../src/server/users");
     await db.ensureMigrated();
   }, 60_000);
 
@@ -108,19 +104,13 @@ run("Business Office — integration", () => {
     expect(d!.status).toBe("paid");
     expect(d!.payment_status).toBe("paid");
     expect(d!.manual_paid_reason).toMatch(/до введения/);
-    const b = await db.q("SELECT code FROM businesses ORDER BY code");
-    expect(b.map((x) => x.code)).toEqual(["PF", "PS"]);
   });
 
-  it("counterparties: roles, search by BIN, duplicate BIN blocked", async () => {
-    const c = (await clients.createClient({ name: "ТОО «Очень длинное наименование заказчика для проверки переноса строк в документах и таблицах»", bin: "123456789012", address: "г. Алматы", roles: ["client", "supplier"], contact_person: "Айгерим" }, ids.owner))!;
+  it("clients: search by BIN, duplicate BIN blocked", async () => {
+    const c = (await clients.createClient({ name: "ТОО «Очень длинное наименование заказчика для проверки переноса строк в документах и таблицах»", bin: "123456789012", address: "г. Алматы" }, ids.owner))!;
     ids.client = c.id;
-    const s = (await clients.createClient({ name: "ИП Подрядчик", bin: "111111111111", roles: ["contractor"] }, ids.owner))!;
-    ids.contractor = s.id;
     await expect(clients.createClient({ name: "Дубль", bin: "123456789012" }, ids.owner)).rejects.toThrow(/уже есть/);
     expect((await clients.listClients("1234567890")).length).toBe(1);
-    expect((await clients.listClients("", 100, "contractor")).map((x) => x.id)).toEqual([ids.contractor]);
-    expect((await clients.listClients("", 100, "supplier")).map((x) => x.id)).toEqual([ids.client]);
   });
 
   it("documents: unique numbers under concurrent generation, АВР keeps the invoice number", async () => {
@@ -176,10 +166,6 @@ run("Business Office — integration", () => {
     expect((await st())!.payment_status).toBe("paid");
     await finance.setManualPaid(ids.inv, false, "", ids.owner);
     expect((await st())!.payment_status).toBe("partial");
-    const card = await clients.getCounterpartyCard(ids.client);
-    expect(card.paid_total).toBe("20000.00");
-    // the 6 invoices = 300 000; paid 20 000 → debt 280 000
-    expect(card.debt_total).toBe("280000.00");
   });
 
   it("overdue is computed from the due date", async () => {
@@ -188,92 +174,24 @@ run("Business Office — integration", () => {
     expect(l.rows.map((r) => r.id)).toContain(ids.inv);
   });
 
-  it("orders: numbering, expenses, adjustments, profit, links to documents", async () => {
-    const ps = (await db.q1<{ id: string }>("SELECT id FROM businesses WHERE code='PS'"))!.id;
-    const o = await orders.createOrder({ title: "Печать каталогов", business_id: ps, company_id: ids.co1, client_id: ids.client, sale_amount: "50000", order_date: "2026-12-14" }, ids.owner);
-    expect(o.number).toBe("PS-0001");
-    ids.order = o.id;
-    await orders.addExpense(o.id, { kind: "actual", category: "materials", amount: "12000", payment_status: "paid", payment_method: "kaspi" }, ids.owner);
-    await orders.addExpense(o.id, { kind: "actual", category: "contractor", amount: "8000", counterparty_id: ids.contractor }, ids.owner);
-    await orders.addExpense(o.id, { kind: "planned", category: "delivery", amount: "25000" }, ids.owner);
-    await expect(orders.addExpense(o.id, { kind: "planned", category: "delivery", amount: "1", payment_status: "paid" }, ids.owner)).rejects.toThrow(/Запланированный/);
-    await orders.addAdjustment(o.id, { kind: "discount", amount: "5000" }, ids.owner);
-    await orders.addAdjustment(o.id, { kind: "extra", amount: "2000", note: "срочность" }, ids.owner);
-    await orders.linkDocument(o.id, ids.inv, ids.owner);
-    // the 20 000 payment already registered on the invoice now counts for the order
-    let g = await orders.getOrder(o.id);
-    expect(g.finance).toMatchObject({
-      revenue: "47000.00",
-      cost: "20000.00",
-      gross_profit: "27000.00",
-      planned_cost: "25000.00",
-      planned_profit: "22000.00",
-      received: "20000.00",
-      client_balance: "27000.00",
-      unpaid_expenses: "8000.00",
-      cash_result: "8000.00",
-      margin: "57.4",
-    });
-    // a cash payment without invoice
-    await finance.registerPayment({ order_id: o.id, amount: "27000", method: "cash" }, ids.owner);
-    g = await orders.getOrder(o.id);
-    expect(g.finance.client_balance).toBe("0.00");
-    // the invoice cannot be linked to a second order, and a document of another company is rejected
-    const o2 = await orders.createOrder({ title: "Другой", business_id: ps, company_id: ids.co1, sale_amount: "1" }, ids.owner);
-    await expect(orders.linkDocument(o2.id, ids.inv, ids.owner)).rejects.toThrow(/уже привязан/);
-    const pf = (await db.q1<{ id: string }>("SELECT id FROM businesses WHERE code='PF'"))!.id;
-    const o3 = await orders.createOrder({ title: "Printify", business_id: pf, company_id: ids.co2, sale_amount: "100" }, ids.owner);
-    expect(o3.number).toBe("PF-0001");
-    await expect(orders.linkDocument(o3.id, ids.avr, ids.owner)).rejects.toThrow(/другой компанией/);
-    // status history
-    await orders.setOrderStatus(o.id, "production", "", ids.owner);
-    await expect(orders.setOrderStatus(o.id, "cancelled", "", ids.owner)).rejects.toThrow(/причину/);
-    g = await orders.getOrder(o.id);
-    expect(g.events.some((e) => e.action === "status" && e.details.to === "production")).toBe(true);
-    // unlink moves the invoice's payments out of the order
-    await orders.unlinkDocument(o.id, ids.inv, ids.owner);
-    expect((await orders.getOrder(o.id)).finance.received).toBe("27000.00");
-    await orders.linkDocument(o.id, ids.inv, ids.owner);
-  });
-
-  it("reports keep companies and business directions apart", async () => {
-    const r = await reports.financeReport({ date_from: "2026-12-01", date_to: "2026-12-31" });
-    const ps = r.businesses.find((b) => b.name === "Pechat Study")!;
-    const pf = r.businesses.find((b) => b.name === "Printify")!;
-    expect(ps.revenue).toBe("47001.00");
-    expect(ps.profit).toBe("27001.00");
-    expect(pf.revenue).toBe("100.00");
-    const c1 = r.byCompany.find((c) => c.id === ids.co1)!;
-    const c2 = r.byCompany.find((c) => c.id === ids.co2)!;
-    expect(c1.invoiced).toBe("300000.00");
-    expect(c2.invoiced).toBe("0");
-    expect(c1.received).toBe("48000.00"); // 20000 + 30000(cancelled→excluded) … = 20000+1000-1000+27000
-    expect(r.payables.length).toBe(1);
-    const only = await reports.financeReport({ business_id: pf ? r.businesses.find((b) => b.name === "Printify")!.id : "" });
-    expect(only.businesses.map((b) => b.name)).toEqual(["Printify"]);
-  });
-
-  it("ESF: validation, no fake sending, duplicate protection", async () => {
-    const prep = await esf.prepareEsf(ids.inv);
-    expect(prep.official).toBe(false);
-    expect(esf.esfGatewayStatus().configured).toBe(false);
-    const rec = await esf.createEsfRecord(ids.inv, ids.owner);
-    await expect(esf.createEsfRecord(ids.inv, ids.owner)).rejects.toThrow(/повторное/);
-    await expect(esf.updateEsfRecord(ids.inv, rec.id, { status: "submitted" }, ids.owner)).rejects.toThrow(/регистрационный номер/);
-    await esf.updateEsfRecord(ids.inv, rec.id, { status: "submitted", registration_number: "ESF-990000000000-20261214-0001" }, ids.owner);
-    await esf.updateEsfRecord(ids.inv, rec.id, { status: "delivered" }, ids.owner);
-    const h = await esf.esfHistory(ids.inv);
-    expect(h.records[0].registration_number).toBe("ESF-990000000000-20261214-0001");
-    expect(h.events.length).toBe(3);
-  });
-
   it("roles: access matrix", () => {
     const can = perms.canAccess;
     expect(can("employee", "POST", "/api/documents")).toBe(true);
-    expect(can("employee", "POST", "/api/payments")).toBe(false);
+    expect(can("employee", "POST", "/api/payments/x")).toBe(false);
     expect(can("employee", "POST", "/api/documents/x/payments")).toBe(false);
-    expect(can("employee", "GET", "/api/reports")).toBe(false);
+    expect(can("employee", "GET", "/api/registry")).toBe(false);
+    expect(can("manager", "GET", "/api/registry")).toBe(true);
+    expect(can("employee", "POST", "/api/clients")).toBe(false);
     expect(can("employee", "DELETE", "/api/clients/x")).toBe(false);
+    expect(can("manager", "POST", "/api/clients")).toBe(true);
+    expect(can("manager", "GET", "/api/settings/users")).toBe(false);
+    expect(can("admin", "GET", "/api/settings/users")).toBe(true);
+    expect(can("admin", "PUT", "/api/settings/permissions")).toBe(false);
+    expect(can("owner", "PUT", "/api/settings/permissions")).toBe(true);
+    expect(can("employee", "PATCH", "/api/settings/profile")).toBe(true);
+    // owner's override: employees may mark payments
+    const custom = { ...perms.DEFAULT_PERMISSIONS, "documents.payments": "employee" as const };
+    expect(can("employee", "POST", "/api/documents/x/payments", custom)).toBe(true);
     expect(can("manager", "POST", "/api/documents/x/payments")).toBe(true);
     expect(can("manager", "PUT", "/api/companies/x")).toBe(false);
     expect(can("manager", "GET", "/api/settings/backup")).toBe(false);
@@ -282,6 +200,45 @@ run("Business Office — integration", () => {
     expect(can("owner", "POST", "/api/settings/restore")).toBe(true);
     expect(can("employee", "POST", "/api/settings/password")).toBe(true);
     expect(can(undefined, "GET", "/api/documents")).toBe(false);
+  });
+
+  it("users: owner by email, last owner protected, admin limits, unique email", async () => {
+    const owner = { id: ids.owner, role: "owner" };
+    const a = await users.createUserAs(owner, { email: "Admin@X.kz", name: "Админ", password: "12345678", role: "admin" });
+    const admin = { id: a.id, role: "admin" };
+    await expect(users.createUserAs(admin, { email: "o2@x.kz", name: "O", password: "12345678", role: "owner" })).rejects.toThrow(/только владелец/);
+    await expect(users.createUserAs(admin, { email: "admin@x.kz", name: "D", password: "12345678", role: "employee" })).rejects.toThrow(/уже есть/);
+    const e = await users.createUserAs(admin, { email: "emp@x.kz", name: "Сотрудник", password: "12345678", role: "employee" });
+    await users.updateUserAs(admin, e.id, { name: "Сотрудник 1", role: "manager" });
+    await expect(users.updateUserAs(admin, e.id, { email: "ADMIN@x.kz" })).rejects.toThrow(/занят/);
+    await expect(users.updateUserAs(admin, ids.owner, { active: false })).rejects.toThrow(/только владелец/);
+    await expect(users.updateUserAs(owner, ids.owner, { active: false })).rejects.toThrow(/самого себя/);
+    await expect(users.updateUserAs(owner, ids.owner, { role: "admin" })).rejects.toThrow(/свою/);
+    // the last owner cannot be demoted even by another owner
+    const o2 = await users.createUserAs(owner, { email: "o2@x.kz", name: "O2", password: "12345678", role: "owner" });
+    await users.updateUserAs({ id: o2.id, role: "owner" }, ids.owner, { role: "admin" });
+    await expect(users.updateUserAs({ id: ids.owner, role: "admin" }, o2.id, { role: "manager" })).rejects.toThrow(/только владелец/);
+    await db.q("UPDATE users SET role='owner' WHERE id=$1", [ids.owner]);
+    await users.updateUserAs(owner, o2.id, { active: false });
+    await expect(users.updateUserAs({ id: o2.id, role: "owner" }, ids.owner, { active: false })).rejects.toThrow(/последний владелец/);
+    await db.q("INSERT INTO sessions(user_id, token_hash, csrf_token, expires_at) VALUES ($1,'t1','c',now()+interval '1 day')", [e.id]);
+    const r = await users.resetPasswordAs(admin, e.id, {});
+    expect(r.password).toMatch(/^[A-Za-z0-9]{12}$/);
+    expect((await db.q("SELECT 1 FROM sessions WHERE user_id=$1", [e.id])).length).toBe(0);
+    await users.updateUserAs(admin, e.id, { active: false });
+    const list = await users.listUsers();
+    expect(list.find((x) => x.id === e.id)).toMatchObject({ active: false, role: "manager", name: "Сотрудник 1" });
+    const audit = await db.q("SELECT action FROM audit_log WHERE entity='user' AND entity_id=$1 ORDER BY id", [e.id]);
+    expect(audit.map((x) => x.action)).toEqual(["user.create", "user.update", "user.password_reset", "user.block"]);
+  });
+
+  it("migration 004 makes the main account the owner", async () => {
+    const pool = db.pool();
+    await pool.query("UPDATE users SET role='employee' WHERE id=$1", [ids.legacyUser]);
+    await pool.query("UPDATE users SET email='happy.forever13.04@gmail.com' WHERE id=$1", [ids.legacyUser]);
+    const m4 = M.MIGRATIONS.find((m) => m.name.startsWith("004"))!;
+    await pool.query(m4.sql);
+    expect((await db.q1<{ role: string }>("SELECT role FROM users WHERE id=$1", [ids.legacyUser]))!.role).toBe("owner");
   });
 
   it("integrity check passes", async () => {

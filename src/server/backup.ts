@@ -5,7 +5,7 @@
  */
 import type { Pool, PoolClient } from "pg";
 
-export const BACKUP_FORMAT = "business-office-backup";
+export const BACKUP_FORMAT = "business-office-backup"; // format id kept for compatibility with existing copies
 export const BACKUP_VERSION = 2;
 
 // Order matters: parents before children.
@@ -105,6 +105,7 @@ export async function restoreBackup(db: PoolClient, backup: Backup, opts: { dryR
       const types = await columnTypes(db, t);
       if (!types.size) continue;
       let inserted = 0;
+      const prepared: Record<string, unknown>[] = [];
       for (const raw of rows) {
         const row: Record<string, unknown> = { ...raw };
         if (t === "files") {
@@ -117,26 +118,41 @@ export async function restoreBackup(db: PoolClient, backup: Backup, opts: { dryR
           row[col] = null;
         }
         if (t === "businesses") {
-          // a fresh database has its own seed rows (Pechat Study, Printify) with other ids: adopt the backup's id
+          // a fresh database may have its own seed rows with other ids: adopt the backup's id
           await db.query(
-            "UPDATE businesses SET id=$1 WHERE (code=$2 OR name=$3) AND id<>$1 AND NOT EXISTS (SELECT 1 FROM orders WHERE business_id=businesses.id) AND NOT EXISTS (SELECT 1 FROM businesses WHERE id=$1)",
+            "UPDATE businesses SET id=$1 WHERE (code=$2 OR name=$3) AND id<>$1 AND NOT EXISTS (SELECT 1 FROM businesses WHERE id=$1)",
             [row.id, row.code, row.name],
-          );
+          ).catch(() => {});
         }
-        const cols = Object.keys(row).filter((c) => types.has(c));
-        const vals = cols.map((c) => {
-          const v = row[c];
-          const ty = types.get(c);
-          if (v !== null && v !== undefined && (ty === "jsonb" || ty === "json")) return JSON.stringify(v);
-          if (v && ty === "bytea" && !Buffer.isBuffer(v) && typeof v === "object" && (v as { type?: string }).type === "Buffer") return Buffer.from((v as { data: number[] }).data);
-          return v;
-        });
-        const r = await db.query(
-          `INSERT INTO ${t} (${cols.map((c) => `"${c}"`).join(",")}) VALUES (${cols.map((_, i) => `$${i + 1}`).join(",")}) ON CONFLICT DO NOTHING`,
-          vals,
-        );
-        inserted += r.rowCount ?? 0;
+        prepared.push(row);
       }
+      // rows are inserted in batches (fast enough for the 10 s limit of serverless hosting)
+      const cols = [...new Set(prepared.flatMap((r) => Object.keys(r)))].filter((c) => types.has(c));
+      const toVal = (row: Record<string, unknown>, c: string) => {
+        const v = row[c];
+        const ty = types.get(c);
+        if (v === undefined) return null;
+        if (v !== null && (ty === "jsonb" || ty === "json")) return JSON.stringify(v);
+        if (v && ty === "bytea" && !Buffer.isBuffer(v) && typeof v === "object" && (v as { type?: string }).type === "Buffer") return Buffer.from((v as { data: number[] }).data);
+        return v;
+      };
+      let batch: Record<string, unknown>[] = [];
+      let batchBytes = 0;
+      const flush = async () => {
+        if (!batch.length) return;
+        const vals: unknown[] = [];
+        const tuples = batch.map((row) => `(${cols.map((c) => (vals.push(toVal(row, c)), `$${vals.length}`)).join(",")})`);
+        const r = await db.query(`INSERT INTO ${t} (${cols.map((c) => `"${c}"`).join(",")}) VALUES ${tuples.join(",")} ON CONFLICT DO NOTHING`, vals);
+        inserted += r.rowCount ?? 0;
+        batch = [];
+        batchBytes = 0;
+      };
+      for (const row of prepared) {
+        batch.push(row);
+        batchBytes += Buffer.isBuffer(row.data) ? row.data.length : 500;
+        if (batch.length >= 200 || batch.length * cols.length > 30000 || batchBytes > 4_000_000) await flush();
+      }
+      await flush();
       report[t] = { in_backup: rows.length, inserted, skipped: rows.length - inserted };
     }
     for (const d of deferred) {
@@ -145,6 +161,7 @@ export async function restoreBackup(db: PoolClient, backup: Backup, opts: { dryR
     }
     // bigserial counters must continue after restored ids
     for (const t of ["document_events", "order_events", "esf_events", "audit_log", "login_attempts"]) {
+      if (!(await columnTypes(db, t)).size) continue;
       await db.query(`SELECT setval(pg_get_serial_sequence('${t}','id'), greatest((SELECT coalesce(max(id),0) FROM ${t}),1))`);
     }
     await db.query(opts.dryRun ? "ROLLBACK" : "COMMIT");
@@ -175,11 +192,6 @@ export async function integrityCheck(db: Db) {
     "SELECT p.id, p.company_id, d.company_id AS doc_company FROM payments p JOIN documents d ON d.id=p.document_id WHERE p.company_id<>d.company_id LIMIT 100",
   );
   await run(
-    "order_company",
-    "Документы заказа выписаны компанией заказа",
-    "SELECT d.id, d.number, o.number AS order_number FROM documents d JOIN orders o ON o.id=d.order_id WHERE o.company_id IS NOT NULL AND o.company_id<>d.company_id LIMIT 100",
-  );
-  await run(
     "dup_numbers",
     "Нет повторяющихся номеров (компания + тип + год)",
     `SELECT company_id, doc_type, doc_year, number, count(*)::int n FROM documents WHERE number<>'' AND status<>'cancelled'
@@ -205,4 +217,20 @@ export async function integrityCheck(db: Db) {
      GROUP BY s.id HAVING max(d.number_int) >= s.next_number LIMIT 100`,
   );
   return { ok: checks.every((c) => c.ok), checked_at: new Date().toISOString(), checks };
+}
+
+/**
+ * Restore the bytes of one file from a full backup. Never overwrites existing content: inserts a missing file,
+ * or fills a file row that exists without content. The SHA-256 must match the backup's record.
+ */
+export async function restoreFile(db: Db, meta: { id: string; original_name: string; mime: string; sha256: string; created_at?: string }, data: Buffer) {
+  const crypto = await import("node:crypto");
+  const hash = crypto.createHash("sha256").update(data).digest("hex");
+  if (hash !== meta.sha256) throw new Error(`Файл «${meta.original_name}» повреждён: контрольная сумма не совпадает`);
+  const r = await db.query(
+    `INSERT INTO files(id, storage_key, original_name, mime, size, sha256, data, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,coalesce($8::timestamptz, now()))
+     ON CONFLICT (id) DO UPDATE SET data=EXCLUDED.data WHERE files.data IS NULL AND files.sha256=EXCLUDED.sha256`,
+    [meta.id, null, meta.original_name, meta.mime, data.length, hash, data, meta.created_at ?? null],
+  );
+  return { restored: (r.rowCount ?? 0) > 0 };
 }

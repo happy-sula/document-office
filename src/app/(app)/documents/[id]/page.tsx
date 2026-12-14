@@ -4,15 +4,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { use, useCallback, useEffect, useState } from "react";
 import { apiFetch, fmtDate, fmtDateTime, fmtMoney } from "@/lib/client";
-import { AVR_LABELS, PAYMENT_LABELS, STATUSES, docTypeLabel, statusLabel as effLabel } from "@/lib/doctypes";
-import { PaymentsCard, askReason, type Payment } from "@/components/Finance";
-import { useMe } from "@/components/Shell";
+import { AVR_LABELS, PAYMENT_LABELS, STATUSES, docTypeLabel } from "@/lib/doctypes";
 import { Badge, Button, Card, LinkButton, Modal, PageHeader, Spinner, confirmAction, useToast } from "@/components/ui";
 import { StatusBadge, SyncBadge } from "@/components/Catalog";
 
-const statusLabel = (v: unknown) => effLabel(String(v ?? "—"));
-const RANK: Record<string, number> = { owner: 4, admin: 3, manager: 2, employee: 1 };
-const ESF_LABELS: Record<string, string> = { prepared: "Подготовлен", submitted: "Выписан в ИС ЭСФ", delivered: "Доставлен", declined: "Отклонён", revoked: "Отозван", error: "Ошибка" };
+const statusLabel = (v: unknown) => STATUSES.find((x) => x.id === v)?.label ?? String(v ?? "—");
 
 type Doc = {
   id: string;
@@ -47,15 +43,6 @@ type Doc = {
   basis_document_id: string | null;
   basis_title: string | null;
   created_at: string;
-  effective_status: string;
-  paid_amount: string;
-  due_date: string | null;
-  manual_paid_reason: string | null;
-  order_id: string | null;
-  order_number: string | null;
-  order_title: string | null;
-  payments: Payment[];
-  esf: { id: string; status: string; registration_number: string | null; error: string | null; created_at: string }[];
   data: { client?: { name: string; bin: string; address: string }; items?: { name: string; unit: string; quantity: string; unit_price: string }[]; fields?: Record<string, string>; imported_from?: string };
   events: { id: number; action: string; details: Record<string, unknown>; at: string; user_name: string | null }[];
   versions: { id: string; version: number; reason: string; created_at: string; source_file_id: string; pdf_file_id: string | null; drive_file_id: string | null }[];
@@ -76,16 +63,6 @@ const EVENT_LABELS: Record<string, string> = {
   copied: "Скопирован",
   based_on: "Создан на основании",
   used_as_basis: "Использован как основание",
-  "payment.add": "Зарегистрирован платёж",
-  "payment.refund": "Возврат клиенту",
-  "payment.cancel": "Платёж отменён",
-  "payment.manual_confirm": "Оплата подтверждена вручную",
-  "payment.manual_withdraw": "Ручное подтверждение оплаты снято",
-  payment_status: "Пересчитан статус оплаты",
-  "order.link": "Привязан к заказу",
-  "order.unlink": "Отвязан от заказа",
-  "esf.prepared": "Данные для ЭСФ зафиксированы",
-  "esf.status": "Статус ЭСФ",
 };
 
 export default function DocumentPage({ params }: { params: Promise<{ id: string }> }) {
@@ -96,9 +73,7 @@ export default function DocumentPage({ params }: { params: Promise<{ id: string 
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState("");
   const [showPdf, setShowPdf] = useState(true);
-  const [esf, setEsf] = useState<null | { notice: string; ready: boolean; problems: string[]; warnings?: string[]; data: unknown }>(null);
-  const me = useMe();
-  const isManager = (RANK[me?.user?.role || ""] || 0) >= 2;
+  const [esf, setEsf] = useState<null | { notice: string; ready: boolean; problems: string[]; data: unknown }>(null);
 
   const load = useCallback(() => apiFetch<Doc>(`/api/documents/${id}`).then(setDoc).catch((e) => setErr(e.message)), [id]);
   useEffect(() => {
@@ -155,7 +130,7 @@ export default function DocumentPage({ params }: { params: Promise<{ id: string 
       <PageHeader
         title={
           <span className="flex flex-wrap items-center gap-2">
-            {docTypeLabel(doc.doc_type)} №{doc.number || "—"} <StatusBadge status={doc.effective_status || doc.status} />
+            {docTypeLabel(doc.doc_type)} №{doc.number || "—"} <StatusBadge status={doc.status} />
             {doc.source === "drive_import" && <Badge color="slate">Импорт из Drive</Badge>}
           </span>
         }
@@ -252,11 +227,7 @@ export default function DocumentPage({ params }: { params: Promise<{ id: string 
                   <div>
                     <div>{EVENT_LABELS[e.action] || e.action}</div>
                     <div className="text-xs text-muted">
-                      {e.action === "status" && `${statusLabel(e.details.from)} → ${statusLabel(e.details.to)}${e.details.reason ? ` (${e.details.reason})` : ""}`}
-                      {e.action.startsWith("payment.") && e.details.amount ? `${fmtMoney(String(e.details.amount))}` : ""}
-                      {e.action === "payment_status" && `${PAYMENT_LABELS[String(e.details.from)] ?? e.details.from} → ${PAYMENT_LABELS[String(e.details.to)] ?? e.details.to}`}
-                      {(e.action === "payment.manual_confirm" || e.action === "payment.cancel") && e.details.reason ? ` ${e.details.reason}` : ""}
-                      {e.action === "esf.status" && `${ESF_LABELS[String(e.details.to)] ?? e.details.to}${e.details.registration_number ? ` · ${e.details.registration_number}` : ""}`}
+                      {e.action === "status" && `${statusLabel(e.details.from)} → ${statusLabel(e.details.to)}`}
                       {e.action === "revised" && `Версия ${e.details.version}: ${e.details.reason}`}
                       {e.action === "created" && `№${e.details.number}`}
                       {(e.action === "drive.uploaded" || e.action === "drive.conflict") && String(e.details.path || e.details.file || "")}
@@ -309,10 +280,6 @@ export default function DocumentPage({ params }: { params: Promise<{ id: string 
               <Item k="Сумма" v={<b>{Number(doc.total) ? fmtMoney(doc.total) : "—"}</b>} />
               {Number(doc.vat_total) > 0 && <Item k="в т.ч. НДС" v={fmtMoney(doc.vat_total)} />}
               {doc.doc_type === "invoice" && <Item k="Оплата" v={PAYMENT_LABELS[doc.payment_status]} />}
-              {doc.doc_type === "invoice" && <Item k="Получено" v={fmtMoney(doc.paid_amount)} />}
-              {doc.doc_type === "invoice" && <Item k="Остаток" v={fmtMoney(Math.max(0, Number(doc.total) - Number(doc.paid_amount)))} />}
-              {doc.due_date && <Item k="Срок оплаты" v={fmtDate(doc.due_date)} />}
-              {doc.order_id && <Item k="Заказ" v={<Link className="text-accent" href={`/orders/${doc.order_id}`}>{doc.order_number} · {doc.order_title}</Link>} />}
               {["invoice", "avr"].includes(doc.doc_type) && doc.avr_status !== "na" && <Item k="АВР" v={AVR_LABELS[doc.avr_status]} />}
               {doc.template_name && <Item k="Шаблон" v={`${doc.template_name} (v${doc.template_version})`} />}
               {doc.basis_document_id && <Item k="Основание" v={<Link className="text-accent" href={`/documents/${doc.basis_document_id}`}>{doc.basis_title}</Link>} />}
@@ -324,26 +291,19 @@ export default function DocumentPage({ params }: { params: Promise<{ id: string 
             {doc.sync_error && <p className="mx-4 mb-3 rounded bg-amber-50 p-2 text-xs text-amber-800">{doc.sync_error}</p>}
           </Card>
 
-          {doc.status !== "draft" && isManager && (
+          {doc.source === "site" && doc.status !== "draft" && (
             <Card title="Статус">
               <div className="flex flex-wrap gap-1.5 p-4">
-                {STATUSES.filter((s) => !["draft", "paid", ...(doc.doc_type === "invoice" ? [] : ["awaiting_payment"])].includes(s.id)).map((s) => (
-                  <Button
-                    key={s.id}
-                    size="sm"
-                    variant={doc.status === s.id ? "primary" : "secondary"}
-                    disabled={busy === "status" || doc.status === s.id}
-                    onClick={() => {
-                      if (s.id === "cancelled") {
-                        const reason = askReason("Причина отмены документа (номер сохранится за документом):");
-                        if (reason) setStatus({ status: s.id, reason });
-                      } else setStatus({ status: s.id });
-                    }}
-                  >
+                {STATUSES.filter((s) => s.id !== "draft").map((s) => (
+                  <Button key={s.id} size="sm" variant={doc.status === s.id ? "primary" : "secondary"} disabled={busy === "status"} onClick={() => setStatus({ status: s.id })}>
                     {s.label}
                   </Button>
                 ))}
-                {doc.doc_type === "invoice" && <p className="w-full text-xs text-muted">«Оплачен» ставится автоматически по зарегистрированным платежам.</p>}
+                {doc.doc_type === "invoice" && (
+                  <Button size="sm" disabled={busy === "status"} onClick={() => setStatus({ payment_status: doc.payment_status === "partial" ? "unpaid" : "partial" })}>
+                    {doc.payment_status === "partial" ? "Снять «частично»" : "Оплачен частично"}
+                  </Button>
+                )}
                 {doc.doc_type === "avr" && (
                   <Button size="sm" disabled={busy === "status"} onClick={() => setStatus({ avr_status: doc.avr_status === "signed" ? "created" : "signed" })}>
                     {doc.avr_status === "signed" ? "АВР не подписан" : "АВР подписан"}
@@ -353,86 +313,6 @@ export default function DocumentPage({ params }: { params: Promise<{ id: string 
             </Card>
           )}
 
-          {doc.doc_type === "invoice" && doc.status !== "draft" && (
-            <>
-              <PaymentsCard
-                payments={doc.payments}
-                postUrl={`/api/documents/${id}/payments`}
-                suggested={String(Math.max(0, Number(doc.total) - Number(doc.paid_amount)))}
-                onChange={load}
-                canEdit={isManager && doc.status !== "cancelled"}
-              />
-              {isManager && (
-                <Card title="Ручное подтверждение оплаты">
-                  <div className="space-y-2 p-4 text-sm">
-                    {doc.manual_paid_reason ? (
-                      <>
-                        <p>
-                          Подтверждено вручную: <i>{doc.manual_paid_reason}</i>
-                        </p>
-                        <Button size="sm" onClick={() => act("manual", async () => { await apiFetch(`/api/documents/${id}/payments`, { method: "PUT", json: { confirm: false } }); await load(); })}>
-                          Снять подтверждение
-                        </Button>
-                      </>
-                    ) : (
-                      <>
-                        <p className="text-xs text-muted">Только если деньги получены, но платёж нельзя зарегистрировать (например, оплата до начала учёта). Причина сохраняется в истории.</p>
-                        <Button
-                          size="sm"
-                          onClick={() => {
-                            const reason = askReason("Почему счёт считается оплаченным без регистрации платежа?");
-                            if (reason) act("manual", async () => { await apiFetch(`/api/documents/${id}/payments`, { method: "PUT", json: { confirm: true, reason } }); toast.ok("Подтверждено"); await load(); });
-                          }}
-                        >
-                          Подтвердить оплату вручную
-                        </Button>
-                      </>
-                    )}
-                  </div>
-                </Card>
-              )}
-            </>
-          )}
-          {doc.esf?.length > 0 && (
-            <Card title="ЭСФ">
-              <ul className="divide-y divide-line text-sm">
-                {doc.esf.map((r) => (
-                  <li key={r.id} className="space-y-1 px-4 py-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <Badge color={r.status === "delivered" ? "green" : r.status === "error" || r.status === "declined" ? "red" : "blue"}>{ESF_LABELS[r.status] || r.status}</Badge>
-                      <span className="text-xs text-muted">{fmtDateTime(r.created_at)}</span>
-                    </div>
-                    {r.registration_number && <div className="text-xs">Рег. номер: {r.registration_number}</div>}
-                    {r.error && <div className="text-xs text-red-700">{r.error}</div>}
-                    {isManager && !["revoked"].includes(r.status) && (
-                      <div className="flex flex-wrap gap-1">
-                        {r.status === "prepared" && (
-                          <Button size="sm" onClick={() => { const n = askReason("Регистрационный номер ЭСФ из esf.gov.kz:"); if (n) act("esf", async () => { await apiFetch(`/api/documents/${id}/esf`, { method: "PATCH", json: { record_id: r.id, status: "submitted", registration_number: n } }); await load(); }); }}>
-                            Выписан в ИС ЭСФ
-                          </Button>
-                        )}
-                        {r.status === "submitted" && (
-                          <Button size="sm" onClick={() => act("esf", async () => { await apiFetch(`/api/documents/${id}/esf`, { method: "PATCH", json: { record_id: r.id, status: "delivered" } }); await load(); })}>
-                            Доставлен
-                          </Button>
-                        )}
-                        {["prepared", "submitted"].includes(r.status) && (
-                          <Button size="sm" variant="ghost" onClick={() => { const er = askReason("Текст ошибки / причина отклонения:"); if (er) act("esf", async () => { await apiFetch(`/api/documents/${id}/esf`, { method: "PATCH", json: { record_id: r.id, status: "error", error: er } }); await load(); }); }}>
-                            Ошибка
-                          </Button>
-                        )}
-                        {["submitted", "delivered"].includes(r.status) && (
-                          <Button size="sm" variant="ghost" onClick={() => confirmAction("Отметить ЭСФ как отозванный?") && act("esf", async () => { await apiFetch(`/api/documents/${id}/esf`, { method: "PATCH", json: { record_id: r.id, status: "revoked" } }); await load(); })}>
-                            Отозван
-                          </Button>
-                        )}
-                      </div>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </Card>
-          )}
           <Card title="Действия">
             <div className="flex flex-col gap-2 p-4">
               {doc.source === "site" && doc.status !== "draft" && (
@@ -456,7 +336,7 @@ export default function DocumentPage({ params }: { params: Promise<{ id: string 
                   Выставить счёт по КП
                 </Button>
               )}
-              {["invoice", "avr", "waybill", "esf"].includes(doc.doc_type) && doc.status !== "draft" && (
+              {["invoice", "avr", "waybill", "esf"].includes(doc.doc_type) && doc.source === "site" && (
                 <Button onClick={() => act("esf", async () => setEsf(await apiFetch(`/api/documents/${id}/esf`)))} loading={busy === "esf"}>
                   Данные для ЭСФ
                 </Button>
@@ -521,13 +401,6 @@ export default function DocumentPage({ params }: { params: Promise<{ id: string 
             ) : (
               <p className="text-green-700">Обязательные реквизиты заполнены.</p>
             )}
-            {!!esf.warnings?.length && (
-              <ul className="list-disc pl-5 text-amber-800">
-                {esf.warnings.map((p) => (
-                  <li key={p}>{p}</li>
-                ))}
-              </ul>
-            )}
             <pre className="max-h-[50vh] overflow-auto rounded bg-surface p-3 text-xs">{JSON.stringify(esf.data, null, 2)}</pre>
             <Button
               onClick={() => {
@@ -540,25 +413,6 @@ export default function DocumentPage({ params }: { params: Promise<{ id: string 
             >
               Скачать данные (JSON)
             </Button>
-            {isManager && esf.ready && !doc.esf?.some((r) => !["revoked", "error", "declined"].includes(r.status)) && (
-              <Button
-                variant="primary"
-                className="ml-2"
-                onClick={() =>
-                  act("esf", async () => {
-                    await apiFetch(`/api/documents/${id}/esf`, { method: "POST" });
-                    toast.ok("Данные зафиксированы. Оформите ЭСФ на esf.gov.kz и внесите регистрационный номер.");
-                    setEsf(null);
-                    await load();
-                  })
-                }
-              >
-                Зафиксировать для ЭСФ
-              </Button>
-            )}
-            <a className="ml-2 text-accent" href="https://esf.gov.kz" target="_blank" rel="noopener noreferrer">
-              Открыть ИС ЭСФ ↗
-            </a>
           </div>
         )}
       </Modal>

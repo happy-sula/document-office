@@ -61,7 +61,6 @@ export const draftSchema = z.object({
     .default({}),
   extra: z.record(z.string().regex(/^[a-z_][a-z0-9_]*$/i), z.string().max(5000)).optional().default({}),
   basis_document_id: z.string().uuid().nullable().optional(),
-  order_id: z.string().uuid().nullable().optional(),
   due_date: z
     .string()
     .nullable()
@@ -142,21 +141,10 @@ async function validateTemplate(templateId: string | null | undefined, companyId
   if (t.doc_type !== docType) throw bad("Шаблон предназначен для другого типа документа");
 }
 
-async function validateOrder(orderId: string | null | undefined, companyId: string, c: PoolClient) {
-  if (!orderId) return null;
-  const o = await q1<{ company_id: string | null }>("SELECT company_id FROM orders WHERE id=$1", [orderId], c);
-  if (!o) throw bad("Заказ не найден");
-  if (o.company_id && o.company_id !== companyId) throw bad("Заказ ведётся другой компанией (юр. лицом)");
-  // first document of an order fixes the order's legal entity
-  if (!o.company_id) await q("UPDATE orders SET company_id=$2, updated_at=now() WHERE id=$1 AND company_id IS NULL", [orderId, companyId], c);
-  return orderId;
-}
-
 export async function saveDraft(id: string | null, raw: unknown, userId: string) {
   const input = draftSchema.parse(raw);
   return tx(async (c) => {
     await validateTemplate(input.template_id, input.company_id, input.doc_type, c);
-    const orderId = await validateOrder(input.order_id, input.company_id, c);
     const company = await companySnap(input.company_id, c);
     const client = await resolveClient(input, userId, c);
     const data: DocData & { number_requested?: string } = {
@@ -175,21 +163,20 @@ export async function saveDraft(id: string | null, raw: unknown, userId: string)
       if (cur.status !== "draft") throw new HttpError(409, "Документ уже создан. Используйте «Изменить с новой версией».");
       await q(
         `UPDATE documents SET company_id=$2, client_id=$3, doc_type=$4, doc_date=$5, doc_year=$6, template_id=$7, data=$8, total=$9, vat_total=$10,
-          client_name=$11, client_bin=$12, title=$13, basis_document_id=$14, order_id=$15, due_date=$16, updated_at=now() WHERE id=$1`,
-        [id, input.company_id, client.id, input.doc_type, input.date, yearOf(input.date), input.template_id ?? null, JSON.stringify(data), totals.total, totals.vat, client.snap.name, client.snap.bin, title, input.basis_document_id ?? null, orderId, input.due_date],
+          client_name=$11, client_bin=$12, title=$13, basis_document_id=$14, due_date=$15, updated_at=now() WHERE id=$1`,
+        [id, input.company_id, client.id, input.doc_type, input.date, yearOf(input.date), input.template_id ?? null, JSON.stringify(data), totals.total, totals.vat, client.snap.name, client.snap.bin, title, input.basis_document_id ?? null, input.due_date],
         c,
       );
       await docEvent(id, userId, "draft.update", {}, c);
       return { id };
     }
     const row = await q1<{ id: string }>(
-      `INSERT INTO documents(company_id, client_id, doc_type, doc_date, doc_year, template_id, data, total, vat_total, client_name, client_bin, title, basis_document_id, created_by, status, source, order_id, due_date)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'draft','site',$15,$16) RETURNING id`,
-      [input.company_id, client.id, input.doc_type, input.date, yearOf(input.date), input.template_id ?? null, JSON.stringify(data), totals.total, totals.vat, client.snap.name, client.snap.bin, title, input.basis_document_id ?? null, userId, orderId, input.due_date],
+      `INSERT INTO documents(company_id, client_id, doc_type, doc_date, doc_year, template_id, data, total, vat_total, client_name, client_bin, title, basis_document_id, created_by, status, source, due_date)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'draft','site',$15) RETURNING id`,
+      [input.company_id, client.id, input.doc_type, input.date, yearOf(input.date), input.template_id ?? null, JSON.stringify(data), totals.total, totals.vat, client.snap.name, client.snap.bin, title, input.basis_document_id ?? null, userId, input.due_date],
       c,
     );
-    await docEvent(row!.id, userId, "draft.create", orderId ? { order_id: orderId } : {}, c);
-    if (orderId) await q("INSERT INTO order_events(order_id, user_id, action, details) VALUES ($1,$2,'document.link',$3)", [orderId, userId, { document_id: row!.id, draft: true }], c);
+    await docEvent(row!.id, userId, "draft.create", {}, c);
     await audit(userId, "document.draft", "document", row!.id, {}, c);
     return { id: row!.id };
   });
@@ -396,7 +383,6 @@ export async function copyDocument(id: string, userId: string, targetType?: stri
     },
     extra: doc.data.extra || {},
     basis_document_id: based ? id : null,
-    order_id: (doc as unknown as { order_id: string | null }).order_id ?? null,
   };
   const r = await saveDraft(null, input, userId);
   await docEvent(r.id, userId, based ? "based_on" : "duplicated", { source: id });
@@ -410,7 +396,6 @@ export const listSchema = z.object({
   doc_type: z.enum(DOC_TYPE_IDS).optional(),
   status: z.union([z.enum(STATUS_IDS), z.enum(["overdue", "partial"])]).optional(),
   source: z.enum(["site", "drive_import"]).optional(),
-  order_id: z.string().uuid().optional(),
   client_id: z.string().uuid().optional(),
   unpaid: z.enum(["1"]).optional(),
   date_from: z.string().refine(isIsoDate).optional(),
@@ -435,7 +420,6 @@ export async function listDocuments(raw: Record<string, string | undefined>) {
     if (f.company_id) add("d.company_id=?", f.company_id);
     if (includeType && f.doc_type) add("d.doc_type=?", f.doc_type);
     if (f.status) add(`(${EFFECTIVE_STATUS_SQL})=?`, f.status);
-    if (f.order_id) add("d.order_id=?", f.order_id);
     if (f.client_id) add("d.client_id=?", f.client_id);
     if (f.unpaid) where.push("d.doc_type='invoice' AND d.status NOT IN ('draft','cancelled','archived') AND d.payment_status IN ('unpaid','partial')");
     if (f.source) add("d.source=?", f.source);
@@ -463,7 +447,7 @@ export async function listDocuments(raw: Record<string, string | undefined>) {
   const rows = await q(
     `SELECT d.id, d.doc_type, d.number, d.doc_date, d.status, d.payment_status, d.avr_status, d.source, d.total::text, d.client_name, d.client_bin, d.title,
             d.company_id, co.short_name AS company_name, d.sync_status, d.drive_web_link, d.drive_pdf_web_link, d.drive_file_id, d.drive_pdf_file_id, d.pdf_file_id, d.created_at,
-            d.paid_amount::text, d.due_date, d.order_id, ${EFFECTIVE_STATUS_SQL} AS effective_status
+            d.paid_amount::text, d.due_date, d.manual_paid_reason, ${EFFECTIVE_STATUS_SQL} AS effective_status
      FROM documents d JOIN companies co ON co.id=d.company_id ${w} ORDER BY ${order} LIMIT ${f.limit} OFFSET ${f.offset}`,
     p,
   );
@@ -482,9 +466,8 @@ export async function listDocuments(raw: Record<string, string | undefined>) {
 export async function getDocument(id: string) {
   const d = await q1<Record<string, unknown>>(
     `SELECT d.*, d.total::text, co.short_name AS company_name, t.name AS template_name, t.format AS template_format,
-       sf.original_name AS source_file_name, b.title AS basis_title, d.paid_amount::text, ${EFFECTIVE_STATUS_SQL} AS effective_status,
-       o.number AS order_number, o.title AS order_title
-     FROM documents d LEFT JOIN orders o ON o.id=d.order_id JOIN companies co ON co.id=d.company_id
+       sf.original_name AS source_file_name, b.title AS basis_title, d.paid_amount::text, ${EFFECTIVE_STATUS_SQL} AS effective_status
+     FROM documents d JOIN companies co ON co.id=d.company_id
      LEFT JOIN templates t ON t.id=d.template_id
      LEFT JOIN files sf ON sf.id=d.source_file_id
      LEFT JOIN documents b ON b.id=d.basis_document_id
@@ -505,8 +488,7 @@ export async function getDocument(id: string) {
     [id, d.basis_document_id ?? null],
   );
   const payments = await listPayments({ document_id: id });
-  const esf = await q("SELECT id, status, registration_number, esf_id, error, created_at, updated_at FROM esf_records WHERE document_id=$1 ORDER BY created_at DESC", [id]);
-  return { ...d, events, versions, related, payments, esf };
+  return { ...d, events, versions, related, payments };
 }
 
 export async function dashboard() {
@@ -515,7 +497,7 @@ export async function dashboard() {
   const companies = await q(
     `SELECT c.id, c.short_name, c.drive_folder_id, count(d.id)::int AS n,
             coalesce(sum(d.total) FILTER (WHERE d.doc_type='invoice' AND d.status NOT IN ('cancelled','draft')),0)::text AS invoiced,
-            (SELECT coalesce(sum(CASE WHEN p.kind='incoming' THEN p.amount ELSE -p.amount END),0) FROM payments p WHERE p.company_id=c.id AND p.cancelled_at IS NULL)::text AS paid
+            coalesce(sum(CASE WHEN d.payment_status IN ('paid','overpaid') THEN greatest(d.total, d.paid_amount) ELSE d.paid_amount END) FILTER (WHERE d.doc_type='invoice' AND d.status NOT IN ('cancelled','draft')),0)::text AS paid
      FROM companies c LEFT JOIN documents d ON d.company_id=c.id WHERE NOT c.archived GROUP BY c.id ORDER BY c.short_name`,
   );
   const recent = await q(

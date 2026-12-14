@@ -91,6 +91,8 @@ export async function getSessionUser(req: NextRequest): Promise<SessionUser | nu
      WHERE s.token_hash=$1 AND s.expires_at > now() AND u.active`,
     [sha256(token)],
   );
+  // last activity (written at most every 5 minutes)
+  if (r) await q("UPDATE users SET last_seen_at=now() WHERE id=$1 AND (last_seen_at IS NULL OR last_seen_at < now() - interval '5 minutes')", [r.id]).catch(() => {});
   return r;
 }
 
