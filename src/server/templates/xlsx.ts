@@ -341,9 +341,9 @@ export const ONE_PAGE_MAX_ITEMS_HEIGHT = 260;
 
 function estimateRowHeight(text: string, widthChars: number, baseHt: number, fontPt = 10): number {
   if (!text || widthChars <= 0) return baseHt;
-  const charsPerLine = Math.max(4, Math.floor(widthChars * 1.15));
+  const charsPerLine = Math.max(4, Math.floor(widthChars * 0.95));
   const lines = text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / charsPerLine)), 0);
-  const lineHt = fontPt * 1.3;
+  const lineHt = fontPt * 1.35;
   return Math.max(baseHt, Math.ceil(lines * lineHt + 2));
 }
 
@@ -411,6 +411,24 @@ export async function renderXlsx(buf: Buffer, mapping: TemplateMapping, ctx: Ren
       return buildCell(`${cell.col}${newRow}`, cell.attrs, text === "" ? { kind: "empty" } : { kind: "string", text });
     };
 
+    // Static «Без договора» next to a «Договор» label: older mappings left it as text, so a contract entered in the
+    // document never appeared. It is filled from the document (default value is the same «Без договора»).
+    const mapsContract = Object.values(cellsMap).some((v) => /\{\{\s*contract\s*\}\}/.test(v));
+    const contractCell = new Set<string>();
+    if (!mapsContract) {
+      for (const row of rows) {
+        const texts = row.cells.map((c) => ({ c, t: (cellText(c, sst).text || "").trim() }));
+        const label = texts.find((x) => /^договор/i.test(x.t));
+        const val = texts.find((x) => /^без договора$/i.test(x.t) && label && colToNum(x.c.col) > colToNum(label.c.col));
+        if (val) contractCell.add(val.c.ref);
+      }
+    }
+    // A spare, empty item row right after the item row (formulas only) would print as an empty table row: hide it.
+    const spareRow =
+      itemRow && items.length
+        ? rows.find((r) => r.r === itemRow! + 1 && r.cells.length > 0 && r.cells.every((c) => { const t = cellText(c, sst); return !t.text && t.number === null; }) && r.cells.some((c) => cellText(c, sst).formula))
+        : undefined;
+
     const out: string[] = [];
     let itemsHeight = 0; // points taken by the item rows — decides whether "one page" is still readable
     for (const row of rows) {
@@ -448,6 +466,7 @@ export async function renderXlsx(buf: Buffer, mapping: TemplateMapping, ctx: Ren
       const cellsXml = row.cells.map((c) => {
         const key = `${sh.name}!${c.ref}`;
         let expr: string | undefined = cellsMap[key];
+        if (expr === undefined && contractCell.has(c.ref)) expr = "{{contract}}";
         if (expr === undefined) {
           const t = cellText(c, sst).text;
           if (t && /\{\{.+?\}\}/.test(t)) expr = t;
@@ -463,6 +482,7 @@ export async function renderXlsx(buf: Buffer, mapping: TemplateMapping, ctx: Ren
       });
       let a = setAttr(row.attrs, "r", String(newR));
       if (rowHt && rowHt > Number(attr(row.attrs, "ht") || 0)) a = setAttr(a, "ht", String(rowHt));
+      if (spareRow && row.r === spareRow.r) a = setAttr(a, "hidden", "1");
       out.push(`<row${a}>${cellsXml.join("")}</row>`);
     }
     xml = xml.replace(sdMatch[0], `<sheetData>${out.join("")}</sheetData>`);
@@ -523,6 +543,26 @@ export async function renderXlsx(buf: Buffer, mapping: TemplateMapping, ctx: Ren
     // "One page" squeezes long tables into unreadable text: past ~1/2 of an A4 page of item rows
     // the document flows onto further pages, still fitted to the page width.
     if (pdf?.onePage && itemsHeight > ONE_PAGE_MAX_ITEMS_HEIGHT) pdf.onePage = false;
+    // On several pages the table header is repeated on every page (print titles).
+    const sheetIdx = sheets.indexOf(sh);
+    const hasTitles = new RegExp(`_xlnm\\.Print_Titles"[^>]*localSheetId="${sheetIdx}"`).test(workbookXml);
+    if (pdf && !pdf.onePage && itemRow && !hasTitles) {
+      const textAt = new Map<string, string>();
+      for (const r of rows) for (const c of r.cells) textAt.set(c.ref, (cellText(c, sst).text || "").trim());
+      let top = itemRow;
+      for (const col of Object.keys(itemCols)) {
+        for (let r = itemRow - 1; r >= Math.max(1, itemRow - 4); r--) {
+          const t = textAt.get(`${col}${r}`) || "";
+          if (t && !/^\d+$/.test(t)) top = Math.min(top, r);
+        }
+      }
+      if (top < itemRow) {
+        const q = `'${sh.name.replace(/'/g, "''")}'`;
+        const dn = `<definedName name="_xlnm.Print_Titles" localSheetId="${sheetIdx}">${xmlEscape(`${q}!$${top}:$${itemRow - 1}`)}</definedName>`;
+        if (/<definedNames>/.test(workbookXml)) workbookXml = workbookXml.replace("<definedNames>", `<definedNames>${dn}`);
+        else workbookXml = workbookXml.replace(/<\/sheets>/, `</sheets><definedNames>${dn}</definedNames>`);
+      }
+    }
     if (pdf?.fitWidth) {
       if (/<sheetPr\b[^>]*\/>/.test(xml)) xml = xml.replace(/<sheetPr\b([^>]*)\/>/, `<sheetPr$1><pageSetUpPr fitToPage="1"/></sheetPr>`);
       else if (/<sheetPr\b/.test(xml)) {
