@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { apiFetch, fmtDate, fmtMoney } from "@/lib/client";
-import { DOC_TYPES, STATUSES, docTypeLabel, statusLabel, SYNC_LABELS } from "@/lib/doctypes";
+import { DOC_TYPES, STATUSES, docTypeLabel, statusColor, statusLabel, SYNC_LABELS } from "@/lib/doctypes";
 import { Badge, Button, Chips, Empty, Input, Select, Spinner, Tabs, cx, useToast } from "./ui";
 
 export type DocListRow = {
@@ -23,13 +23,13 @@ export type DocListRow = {
   drive_file_id: string | null;
   drive_pdf_file_id: string | null;
   pdf_file_id: string | null;
+  effective_status?: string;
 };
 
-const STATUS_COLOR: Record<string, string> = Object.fromEntries(STATUSES.map((s) => [s.id, s.color]));
 const CATALOG_TYPES = ["invoice", "avr", "waybill", "contract", "offer", "esf", "other"];
 
 export function StatusBadge({ status }: { status: string }) {
-  return <Badge color={STATUS_COLOR[status] || "gray"}>{statusLabel(status)}</Badge>;
+  return <Badge color={statusColor(status)}>{statusLabel(status)}</Badge>;
 }
 
 export function SyncBadge({ s }: { s: string }) {
@@ -197,6 +197,8 @@ export function Catalog({ fixedCompanyId, fixedType, compact }: { fixedCompanyId
                   {s.label}
                 </option>
               ))}
+              <option value="partial">Частично оплачен</option>
+              <option value="overdue">Просрочен</option>
             </Select>
           </label>
           <label className="text-xs text-muted">
@@ -273,7 +275,7 @@ export function Catalog({ fixedCompanyId, fixedType, compact }: { fixedCompanyId
                       <td className="px-3 py-2 text-right tabular">{Number(r.total) ? fmtMoney(r.total) : <span className="text-muted">—</span>}</td>
                       <td className="px-3 py-2">
                         <div className="flex items-center gap-1">
-                          <StatusBadge status={r.status} />
+                          <StatusBadge status={r.effective_status || r.status} />
                           {r.source === "drive_import" && <Badge color="slate" title="Импортирован из Google Drive">Drive</Badge>}
                         </div>
                       </td>
@@ -310,7 +312,7 @@ export function Catalog({ fixedCompanyId, fixedType, compact }: { fixedCompanyId
                         {fmtDate(r.doc_date)} · {r.client_name || "—"}
                         {!fixedCompanyId && ` · ${r.company_name}`}
                       </span>
-                      <StatusBadge status={r.status} />
+                      <StatusBadge status={r.effective_status || r.status} />
                     </div>
                   </Link>
                 </li>

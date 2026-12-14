@@ -147,6 +147,8 @@ async function validateOrder(orderId: string | null | undefined, companyId: stri
   const o = await q1<{ company_id: string | null }>("SELECT company_id FROM orders WHERE id=$1", [orderId], c);
   if (!o) throw bad("Заказ не найден");
   if (o.company_id && o.company_id !== companyId) throw bad("Заказ ведётся другой компанией (юр. лицом)");
+  // first document of an order fixes the order's legal entity
+  if (!o.company_id) await q("UPDATE orders SET company_id=$2, updated_at=now() WHERE id=$1 AND company_id IS NULL", [orderId, companyId], c);
   return orderId;
 }
 
@@ -386,7 +388,12 @@ export async function copyDocument(id: string, userId: string, targetType?: stri
     number: sameNumber ? doc.number : "",
     date: todayAlmaty(),
     items: doc.data.items || [],
-    fields: { ...(doc.data.fields || {}), ...(based && doc.doc_type === "invoice" ? { basis: `Счёт на оплату №${doc.number} от ${ruDate(doc.doc_date)}` } : {}) },
+    fields: {
+      ...(doc.data.fields || {}),
+      ...(based && doc.doc_type === "invoice" ? { basis: `Счёт на оплату №${doc.number} от ${ruDate(doc.doc_date)}` } : {}),
+      // АВР по умолчанию: «-» в дате выполнения работ
+      ...(type === "avr" && doc.doc_type !== "avr" ? { work_date_mode: "dash" as const } : {}),
+    },
     extra: doc.data.extra || {},
     basis_document_id: based ? id : null,
     order_id: (doc as unknown as { order_id: string | null }).order_id ?? null,

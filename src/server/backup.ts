@@ -116,6 +116,13 @@ export async function restoreBackup(db: PoolClient, backup: Backup, opts: { dryR
           if (row[col]) deferred.push({ table: t, id: t === "drive_files" ? row.drive_id : row.id, col, value: row[col] });
           row[col] = null;
         }
+        if (t === "businesses") {
+          // a fresh database has its own seed rows (Pechat Study, Printify) with other ids: adopt the backup's id
+          await db.query(
+            "UPDATE businesses SET id=$1 WHERE (code=$2 OR name=$3) AND id<>$1 AND NOT EXISTS (SELECT 1 FROM orders WHERE business_id=businesses.id) AND NOT EXISTS (SELECT 1 FROM businesses WHERE id=$1)",
+            [row.id, row.code, row.name],
+          );
+        }
         const cols = Object.keys(row).filter((c) => types.has(c));
         const vals = cols.map((c) => {
           const v = row[c];

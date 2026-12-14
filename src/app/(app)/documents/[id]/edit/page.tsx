@@ -16,6 +16,8 @@ type Doc = {
   client_id: string | null;
   number: string;
   doc_date: string;
+  order_id?: string | null;
+  due_date?: string | null;
   basis_document_id: string | null;
   data: { client: EditorDoc["client"]; items: EditorDoc["items"]; fields: Record<string, string>; extra?: Record<string, string>; number_requested?: string };
 };
@@ -44,6 +46,8 @@ export default function EditPage({ params }: { params: Promise<{ id: string }> }
     fields: doc.data.fields || {},
     extra: doc.data.extra || {},
     basis_document_id: doc.basis_document_id,
+    order_id: doc.order_id ?? null,
+    due_date: doc.due_date ?? null,
   };
   return (
     <>

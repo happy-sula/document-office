@@ -25,7 +25,10 @@ export type EditorDoc = {
   fields: Record<string, string>;
   extra: Record<string, string>;
   basis_document_id?: string | null;
+  order_id?: string | null;
+  due_date?: string | null;
 };
+type OrderOpt = { id: string; number: string; title: string; company_id: string | null; client_id: string | null; status: string };
 
 const emptyItem = (): Item => ({ name: "", unit: "шт", quantity: "1", unit_price: "" });
 
@@ -45,6 +48,7 @@ export function DocumentEditor({ mode, docId, initial }: { mode: "new" | "draft"
   const [companies, setCompanies] = useState<Company[]>([]);
   const [templates, setTemplates] = useState<Template[]>([]);
   const [clients, setClients] = useState<Client[]>([]);
+  const [orders, setOrders] = useState<OrderOpt[]>([]);
   const [d, setD] = useState<EditorDoc>({
     company_id: "",
     doc_type: "invoice",
@@ -55,7 +59,8 @@ export function DocumentEditor({ mode, docId, initial }: { mode: "new" | "draft"
     number: "",
     date: todayAlmaty(),
     items: [emptyItem()],
-    fields: { contract: "Без договора", work_date_mode: "current" },
+    // АВР: «Дата выполнения работ» = «-», если пользователь не указал другую
+    fields: { contract: "Без договора", work_date_mode: "dash" },
     extra: {},
     ...initial,
   });
@@ -76,6 +81,7 @@ export function DocumentEditor({ mode, docId, initial }: { mode: "new" | "draft"
       setD((x) => (x.company_id || cs.length !== 1 ? x : { ...x, company_id: cs[0].id }));
     });
     apiFetch<Client[]>("/api/clients").then(setClients);
+    apiFetch<OrderOpt[]>("/api/orders?limit=300").then(setOrders).catch(() => setOrders([]));
   }, []);
 
   // templates for the selected company + type (company-bound first, then shared)
@@ -273,6 +279,23 @@ export function DocumentEditor({ mode, docId, initial }: { mode: "new" | "draft"
             </Field>
             <Field label="Дата">
               <Input type="date" value={d.date} onChange={(e) => set("date", e.target.value)} />
+            </Field>
+            {d.doc_type === "invoice" && (
+              <Field label="Срок оплаты" hint="После этой даты неоплаченный счёт считается просроченным">
+                <Input type="date" value={d.due_date || ""} onChange={(e) => set("due_date", e.target.value || null)} />
+              </Field>
+            )}
+            <Field label="Заказ" hint="Документ автоматически появится в карточке заказа" className={d.doc_type === "invoice" ? "" : "sm:col-span-2"}>
+              <Select value={d.order_id || ""} onChange={(e) => set("order_id", e.target.value || null)}>
+                <option value="">— без заказа —</option>
+                {orders
+                  .filter((o) => o.id === d.order_id || (!["closed", "cancelled"].includes(o.status) && (!o.company_id || !d.company_id || o.company_id === d.company_id)))
+                  .map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {o.number} · {o.title}
+                    </option>
+                  ))}
+              </Select>
             </Field>
           </div>
         </Card>

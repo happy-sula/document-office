@@ -14,13 +14,18 @@ const NAV = [
   { href: "/", label: "Главная", icon: "M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z" },
   { href: "/create", label: "Создать документ", icon: "M12 5v14M5 12h14" },
   { href: "/documents", label: "Документы", icon: "M7 3h7l5 5v13H7zM14 3v5h5" },
+  { href: "/orders", label: "Заказы", icon: "M3 7h18l-2 13H5zM8 7V5a4 4 0 0 1 8 0v2" },
+  { href: "/reports", label: "Финансы", icon: "M4 20V10M10 20V4M16 20v-8M22 20H2", min: 2 },
   { href: "/companies", label: "Компании", icon: "M4 21V5l8-2v18M12 9h8v12M7 8h2M7 12h2M7 16h2M15 13h2M15 17h2" },
-  { href: "/clients", label: "Клиенты", icon: "M16 19v-1a4 4 0 0 0-8 0v1M12 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6M20 19v-1a3 3 0 0 0-2-2.8M17 5.2a3 3 0 0 1 0 5.6" },
+  { href: "/clients", label: "Контрагенты", icon: "M16 19v-1a4 4 0 0 0-8 0v1M12 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6M20 19v-1a3 3 0 0 0-2-2.8M17 5.2a3 3 0 0 1 0 5.6" },
   { href: "/templates", label: "Шаблоны", icon: "M4 4h16v6H4zM4 14h7v6H4zM15 14h5v6h-5z" },
-  { href: "/drive", label: "Google Drive", icon: "M8 3h8l6 11-4 7H6l-4-7zM8 3l8 14M16 3 8 17M2 14h20" },
-  { href: "/registry", label: "Реестр", icon: "M4 4h16v16H4zM4 9h16M4 14h16M9 4v16" },
+  { href: "/drive", label: "Google Drive", min: 3, icon: "M8 3h8l6 11-4 7H6l-4-7zM8 3l8 14M16 3 8 17M2 14h20" },
+  { href: "/registry", label: "Реестр", min: 3, icon: "M4 4h16v16H4zM4 9h16M4 14h16M9 4v16" },
   { href: "/settings", label: "Настройки", icon: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" },
 ];
+
+const RANK: Record<string, number> = { owner: 4, admin: 3, manager: 2, employee: 1 };
+const ROLE_LABEL: Record<string, string> = { owner: "Владелец", admin: "Администратор", manager: "Менеджер", employee: "Сотрудник" };
 
 function Icon({ d }: { d: string }) {
   return (
@@ -57,7 +62,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const isActive = (href: string) => (href === "/" ? path === "/" : path.startsWith(href));
   const nav = (
     <nav className="flex flex-col gap-0.5 p-2">
-      {NAV.map((n) => (
+      {NAV.filter((n) => !("min" in n) || (RANK[me.user?.role || ""] || 0) >= (n as { min: number }).min).map((n) => (
         <Link
           key={n.href}
           href={n.href}
@@ -80,7 +85,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
           <aside className="sticky top-0 hidden h-screen w-56 shrink-0 flex-col border-r border-line bg-surface lg:flex">
             <div className="flex h-14 items-center gap-2 px-4">
               <div className="flex h-7 w-7 items-center justify-center rounded-md bg-accent text-xs font-bold text-white">DO</div>
-              <span className="text-sm font-semibold">Document Office</span>
+              <span className="text-sm leading-tight font-semibold">
+                Business Office
+                <span className="block text-[11px] font-normal text-muted">Документы · Заказы · Финансы</span>
+              </span>
             </div>
             <div className="flex-1 overflow-y-auto">{nav}</div>
             <UserBox me={me} />
@@ -119,6 +127,7 @@ function UserBox({ me }: { me: Me }) {
     <div className="border-t border-line p-3 text-xs">
       <div className="truncate font-medium">{me.user?.name}</div>
       <div className="truncate text-muted">{me.user?.email}</div>
+      <div className="truncate text-muted">{ROLE_LABEL[me.user?.role || ""] || me.user?.role}</div>
       <button
         className="mt-2 text-muted hover:text-ink"
         onClick={async () => {

@@ -298,7 +298,7 @@ run("Business Office — integration", () => {
       await p2.query(m.sql);
       await p2.query("INSERT INTO schema_migrations(name) VALUES ($1)", [m.name]);
     }
-    await p2.query("DELETE FROM businesses; DELETE FROM modules;"); // the empty target has only seed rows
+    // the fresh target has its own seed rows (businesses, modules) — restore must cope with them
     const c = await p2.connect();
     const dry = await backup.restoreBackup(c, json, { dryRun: true });
     expect((await p2.query("SELECT count(*)::int n FROM documents")).rows[0].n).toBe(0);

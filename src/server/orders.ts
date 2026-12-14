@@ -417,7 +417,7 @@ export const businessSchema = z.object({
 });
 
 export async function listBusinesses() {
-  return q("SELECT b.*, co.short_name AS company_name FROM businesses b LEFT JOIN companies co ON co.id=b.company_id ORDER BY b.archived, b.created_at");
+  return q("SELECT b.*, co.short_name AS company_name FROM businesses b LEFT JOIN companies co ON co.id=b.company_id ORDER BY b.archived, b.name");
 }
 
 export async function saveBusiness(id: string | null, raw: unknown, userId: string) {
