@@ -1,0 +1,46 @@
+# Daily encrypted backup of the whole system (database + all files stored in it).
+# Works only after the owner adds two repository secrets (Settings → Secrets and variables → Actions):
+#   BACKUP_DATABASE_URL — connection string of the production database (Neon)
+#   BACKUP_PASSPHRASE   — long password; without it the backup cannot be decrypted
+# Without these secrets the job does nothing. The encrypted file is kept as a workflow artifact for 30 days.
+name: backup
+on:
+  schedule:
+    - cron: "0 21 * * *" # 03:00 Asia/Almaty
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+      PASS: ${{ secrets.BACKUP_PASSPHRASE }}
+    steps:
+      - name: Check secrets
+        id: cfg
+        run: |
+          if [ -z "$DATABASE_URL" ] || [ -z "$PASS" ]; then echo "Backup secrets are not set — skipping"; echo "skip=1" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/checkout@v4
+        if: steps.cfg.outputs.skip != '1'
+      - uses: actions/setup-node@v4
+        if: steps.cfg.outputs.skip != '1'
+        with:
+          node-version: 22
+          cache: npm
+      - name: Export
+        if: steps.cfg.outputs.skip != '1'
+        run: |
+          npm ci --no-audit --no-fund
+          node scripts/embed-migrations.mjs
+          npx tsx scripts/backup.ts export ./out
+          npx tsx scripts/backup.ts check || echo "::warning::integrity check reported differences"
+          for f in out/*.json.gz; do gpg --batch --yes --pinentry-mode loopback --passphrase "$PASS" --symmetric --cipher-algo AES256 -o "$f.gpg" "$f"; rm "$f"; done
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        if: steps.cfg.outputs.skip != '1'
+        with:
+          name: business-office-backup-${{ github.run_number }}
+          path: out/*.gpg
+          retention-days: 30

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ZodError } from "zod";
 import { getSessionUser, type SessionUser } from "./auth";
+import { canAccess, roleLabel, requiredRole, loadPermissions } from "./permissions";
 
 export class HttpError extends Error {
   constructor(public status: number, message: string, public details?: unknown) {
@@ -53,6 +54,12 @@ export function api(handler: Handler, opts: { public?: boolean } = {}) {
       }
       let user = await getSessionUser(req);
       if (!user && !opts.public) throw new HttpError(401, "Требуется вход");
+      if (user && !opts.public) {
+        const perms = await loadPermissions();
+        if (!canAccess(user.role, req.method, req.nextUrl.pathname, perms)) {
+          throw new HttpError(403, `Недостаточно прав: это действие доступно роли «${roleLabel(requiredRole(req.method, req.nextUrl.pathname, perms))}» и выше`);
+        }
+      }
       if (!user) user = null as unknown as SessionUser;
       const r = await handler(req, { params, user });
       if (r instanceof Response) return r;

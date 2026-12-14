@@ -9,6 +9,8 @@ export const clientSchema = z.object({
   legal_form: s(20),
   bin: z.string().trim().regex(/^(\d{12})?$/, "ИИН/БИН — 12 цифр").default(""),
   address: s(),
+  actual_address: s(),
+  kbe: z.string().trim().regex(/^(\d{2})?$/, "КБе — 2 цифры").default(""),
   phone: s(100),
   email: z.union([z.literal(""), z.string().trim().email("Некорректный email")]).default(""),
   bank_name: s(200),
@@ -54,11 +56,15 @@ export async function createClient(input: unknown, userId: string) {
 export async function updateClient(id: string, input: unknown, userId: string) {
   await getClient(id);
   const d = clientSchema.parse(input);
+  if (d.bin) {
+    const ex = await q1<{ id: string; name: string }>("SELECT id, name FROM clients WHERE bin=$1 AND id<>$2", [d.bin, id]);
+    if (ex) throw new HttpError(409, `ИИН/БИН ${d.bin} уже указан у другого клиента: ${ex.name}`);
+  }
   const row = await q1(
     `UPDATE clients SET ${COLS.map((k, i) => `${k}=$${i + 2}`).join(",")}, updated_at=now() WHERE id=$1 RETURNING *`,
     [id, ...COLS.map((k) => (d as Record<string, unknown>)[k])],
   );
-  await audit(userId, "client.update", "client", id, {});
+  await audit(userId, "client.update", "client", id, { name: d.name });
   return row;
 }
 

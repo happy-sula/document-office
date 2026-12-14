@@ -6,7 +6,7 @@ import React, { createContext, useContext, useEffect, useState } from "react";
 import { apiFetch } from "@/lib/client";
 import { Spinner, ToastProvider, cx } from "./ui";
 
-type Me = { user: { id: string; email: string; name: string; role: string } | null; needsSetup: boolean; googleConfigured: boolean };
+type Me = { user: { id: string; email: string; name: string; role: string } | null; caps?: Record<string, boolean>; needsSetup: boolean; googleConfigured: boolean };
 const MeCtx = createContext<Me | null>(null);
 export const useMe = () => useContext(MeCtx);
 
@@ -17,10 +17,12 @@ const NAV = [
   { href: "/companies", label: "Компании", icon: "M4 21V5l8-2v18M12 9h8v12M7 8h2M7 12h2M7 16h2M15 13h2M15 17h2" },
   { href: "/clients", label: "Клиенты", icon: "M16 19v-1a4 4 0 0 0-8 0v1M12 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6M20 19v-1a3 3 0 0 0-2-2.8M17 5.2a3 3 0 0 1 0 5.6" },
   { href: "/templates", label: "Шаблоны", icon: "M4 4h16v6H4zM4 14h7v6H4zM15 14h5v6h-5z" },
-  { href: "/drive", label: "Google Drive", icon: "M8 3h8l6 11-4 7H6l-4-7zM8 3l8 14M16 3 8 17M2 14h20" },
-  { href: "/registry", label: "Реестр", icon: "M4 4h16v16H4zM4 9h16M4 14h16M9 4v16" },
+  { href: "/drive", label: "Google Drive", cap: "drive", icon: "M8 3h8l6 11-4 7H6l-4-7zM8 3l8 14M16 3 8 17M2 14h20" },
+  { href: "/registry", label: "Реестр", cap: "registry", icon: "M4 4h16v16H4zM4 9h16M4 14h16M9 4v16" },
   { href: "/settings", label: "Настройки", icon: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" },
 ];
+
+const ROLE_LABEL: Record<string, string> = { owner: "Владелец", admin: "Администратор", manager: "Менеджер", employee: "Сотрудник" };
 
 function Icon({ d }: { d: string }) {
   return (
@@ -57,7 +59,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const isActive = (href: string) => (href === "/" ? path === "/" : path.startsWith(href));
   const nav = (
     <nav className="flex flex-col gap-0.5 p-2">
-      {NAV.map((n) => (
+      {NAV.filter((n) => !("cap" in n) || me.caps?.[(n as { cap: string }).cap]).map((n) => (
         <Link
           key={n.href}
           href={n.href}
@@ -119,6 +121,7 @@ function UserBox({ me }: { me: Me }) {
     <div className="border-t border-line p-3 text-xs">
       <div className="truncate font-medium">{me.user?.name}</div>
       <div className="truncate text-muted">{me.user?.email}</div>
+      <div className="truncate text-muted">{ROLE_LABEL[me.user?.role || ""] || me.user?.role}</div>
       <button
         className="mt-2 text-muted hover:text-ink"
         onClick={async () => {

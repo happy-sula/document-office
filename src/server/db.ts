@@ -13,6 +13,8 @@ export function pool(): Pool {
       idleTimeoutMillis: 10_000,
       connectionTimeoutMillis: 15_000,
     });
+    // an idle connection closed by the server (e.g. Neon scale-to-zero) must not crash the process
+    g.__pgPool.on("error", (e) => console.error("pg pool:", e.message));
     // NUMERIC -> string (we handle money as strings/decimal), DATE -> 'YYYY-MM-DD' string
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const types = require("pg").types;

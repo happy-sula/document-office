@@ -80,7 +80,8 @@ export function buildContext(opts: { docType: string; number: string; date: stri
   const cl = data.client;
   const f = data.fields || {};
   const t = computeTotals(data.items || [], c.vat_payer ? c.vat_rate : 0);
-  const workDate = f.work_date_mode === "dash" ? "-" : f.work_date_mode === "manual" ? ruDate(f.work_date || "") : ruDate(opts.date);
+  // «Дата выполнения работ» по умолчанию «-»; дата документа — только если выбрано явно
+  const workDate = f.work_date_mode === "current" ? ruDate(opts.date) : f.work_date_mode === "manual" ? ruDate(f.work_date || "") || "-" : "-";
   const txt = (s: string | undefined | null): { text: string } => ({ text: s ?? "" });
   const vars: VarMap = {
     document_number: txt(opts.number),

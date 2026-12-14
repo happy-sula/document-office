@@ -1,20 +1,29 @@
-import { api, contentDisposition, HttpError } from "@/server/http";
-import { q } from "@/server/db";
+import { gzipSync } from "node:zlib";
+import { api, contentDisposition } from "@/server/http";
+import { ensureMigrated, pool } from "@/server/db";
 import { audit } from "@/server/audit";
+import { exportBackup } from "@/server/backup";
 
-/** JSON backup of all business data (tokens and password hashes are excluded). File bytes are included (base64). */
-export const GET = api(async (req, { user }) => {
-  const withFiles = new URL(req.url).searchParams.get("files") === "1";
-  if (user.role !== "admin") throw new HttpError(403, "Только для администратора");
-  const tables = ["companies", "clients", "number_sequences", "templates", "template_versions", "documents", "document_versions", "document_events", "files", "drive_files"];
-  const dump: Record<string, unknown[]> = {};
-  for (const t of tables) {
-    // ?files=1 adds file bytes (base64); without it the backup stays small (originals are also in Google Drive)
-    dump[t] = t === "files" ? await q(`SELECT id, original_name, mime, size, sha256, created_at${withFiles ? ", encode(data, 'base64') AS data_base64" : ""} FROM files`) : await q(`SELECT * FROM ${t}`);
-  }
-  await audit(user.id, "backup.export", "system", "");
-  const name = `document-office-backup-${new Date().toISOString().slice(0, 10)}.json`;
-  return new Response(JSON.stringify({ version: 1, created_at: new Date().toISOString(), data: dump }, null, 1), {
-    headers: { "Content-Type": "application/json", "Content-Disposition": contentDisposition(name) },
+/**
+ * Backup of all data as .json.gz: companies, requisites, clients, templates (metadata + mapping), documents,
+ * versions, history, payments, users (password hashes only), settings, Drive index, journal.
+ * File bytes are NOT inside this response (hosting limits a response to ~6 MB): the "full copy" button in Settings
+ * downloads every file separately through /api/files/<id> and packs everything into one ZIP in the browser.
+ * Never included: sessions, Google access/refresh tokens, OAuth states, encryption keys.
+ */
+export const GET = api(async (_req, { user }) => {
+  await ensureMigrated();
+  const b = await exportBackup(pool(), { files: false });
+  await audit(user.id, "backup.export", "system", "", { counts: b.counts });
+  const name = `document-office-backup-${new Date().toISOString().slice(0, 10)}.json.gz`;
+  return new Response(new Uint8Array(gzipSync(JSON.stringify(b))), {
+    headers: { "Content-Type": "application/gzip", "Content-Disposition": contentDisposition(name), "Cache-Control": "no-store" },
   });
+});
+
+/** The browser reports that a full (ZIP) copy was assembled — recorded in the journal. */
+export const POST = api(async (req, { user }) => {
+  const b = (await req.json().catch(() => ({}))) as { files?: number; bytes?: number; failed?: number };
+  await audit(user.id, "backup.export_full", "system", "", { files: Number(b.files) || 0, bytes: Number(b.bytes) || 0, failed: Number(b.failed) || 0 });
+  return { ok: true };
 });

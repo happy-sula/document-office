@@ -32,13 +32,21 @@ export const STATUSES = [
   { id: "draft", label: "Черновик", color: "gray" },
   { id: "created", label: "Создан", color: "blue" },
   { id: "sent", label: "Отправлен", color: "indigo" },
+  { id: "awaiting_payment", label: "Ожидает оплаты", color: "amber" },
   { id: "paid", label: "Оплачен", color: "green" },
   { id: "cancelled", label: "Отменён", color: "red" },
   { id: "archived", label: "Архивный", color: "slate" },
 ] as const;
 export type DocStatus = (typeof STATUSES)[number]["id"];
 export const STATUS_IDS = STATUSES.map((s) => s.id) as unknown as [DocStatus, ...DocStatus[]];
-export const statusLabel = (id: string) => STATUSES.find((s) => s.id === id)?.label ?? id;
+/** Computed statuses (from payments and due date) shown alongside the stored ones. */
+export const EFFECTIVE_STATUSES: Record<string, { label: string; color: string }> = {
+  ...Object.fromEntries(STATUSES.map((s) => [s.id, { label: s.label, color: s.color }])),
+  partial: { label: "Частично оплачен", color: "amber" },
+  overdue: { label: "Просрочен", color: "red" },
+};
+export const statusLabel = (id: string) => EFFECTIVE_STATUSES[id]?.label ?? id;
+export const statusColor = (id: string) => EFFECTIVE_STATUSES[id]?.color ?? "gray";
 
 export const SYNC_LABELS: Record<string, string> = {
   not_synced: "Не в Drive",
@@ -49,7 +57,8 @@ export const SYNC_LABELS: Record<string, string> = {
   imported: "Из Drive",
 };
 
-export const PAYMENT_LABELS: Record<string, string> = { unpaid: "Не оплачен", partial: "Частично", paid: "Оплачен", na: "—" };
+export const PAYMENT_LABELS: Record<string, string> = { unpaid: "Не оплачен", partial: "Частично", paid: "Оплачен", overpaid: "Переплата", na: "—" };
+export const PAY_METHODS: Record<string, string> = { "": "—", cash: "Наличные", card: "Карта", transfer: "Безнал. перевод", kaspi: "Kaspi", other: "Другое" };
 export const AVR_LABELS: Record<string, string> = { none: "Нет АВР", created: "АВР создан", signed: "АВР подписан", na: "—" };
 
 /** Template variables available in documents. */

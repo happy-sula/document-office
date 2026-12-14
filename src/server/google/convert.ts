@@ -50,6 +50,21 @@ export async function xlsxOrientation(buf: Buffer): Promise<"portrait" | "landsc
   }
 }
 
+/** True when the rendered sheet asks for fit-to-one-page (fitToHeight="1"); "0" means fit width, many pages. */
+export async function xlsxOnePage(buf: Buffer): Promise<boolean | null> {
+  try {
+    const zip = await JSZip.loadAsync(buf);
+    const first = Object.keys(zip.files)
+      .filter((n) => /^xl\/worksheets\/sheet\d+\.xml$/.test(n))
+      .sort((a, b) => Number(a.match(/\d+/)![0]) - Number(b.match(/\d+/)![0]))[0];
+    if (!first) return null;
+    const m = (await zip.file(first)!.async("string")).match(/<pageSetup[^>]*fitToHeight="(\d+)"/);
+    return m ? m[1] === "1" : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function convertWithGoogle(input: Buffer, inputExt: string, target: "pdf" | "docx" | "xlsx", opts: PdfOptions = {}): Promise<Buffer> {
   try {
     return await convertInner(input, inputExt, target, opts);
@@ -84,12 +99,14 @@ async function convertInner(input: Buffer, inputExt: string, target: "pdf" | "do
   try {
     if (target === "pdf" && sheet) {
       const orientation = opts.orientation && opts.orientation !== "auto" ? opts.orientation : ext === "xlsx" || ext === "xlsm" ? await xlsxOrientation(input) : "portrait";
+      // the rendered file decides (long tables are switched to multi-page by the renderer)
+      const onePage = opts.onePage && (ext === "xlsx" ? (await xlsxOnePage(input)) !== false : true);
       const params = new URLSearchParams({
         format: "pdf",
         size: "A4",
         portrait: orientation === "landscape" ? "false" : "true",
         // scale: 1 = normal, 2 = fit to width, 4 = fit to page
-        scale: opts.onePage ? "4" : opts.fitWidth === false ? "1" : "2",
+        scale: onePage ? "4" : opts.fitWidth === false ? "1" : "2",
         gridlines: "false",
         printtitle: "false",
         sheetnames: "false",

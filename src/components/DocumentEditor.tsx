@@ -55,7 +55,8 @@ export function DocumentEditor({ mode, docId, initial }: { mode: "new" | "draft"
     number: "",
     date: todayAlmaty(),
     items: [emptyItem()],
-    fields: { contract: "Без договора", work_date_mode: "current" },
+    // АВР: «Дата выполнения работ» = «-», если пользователь не указал другую
+    fields: { contract: "Без договора", work_date_mode: "dash" },
     extra: {},
     ...initial,
   });
@@ -368,7 +369,7 @@ export function DocumentEditor({ mode, docId, initial }: { mode: "new" | "draft"
             {d.doc_type === "avr" && (
               <>
                 <Field label="Дата выполнения работ">
-                  <Select value={d.fields.work_date_mode || "current"} onChange={(e) => setField("work_date_mode", e.target.value)}>
+                  <Select value={d.fields.work_date_mode || "dash"} onChange={(e) => setField("work_date_mode", e.target.value)}>
                     <option value="current">Дата документа</option>
                     <option value="manual">Указать вручную</option>
                     <option value="dash">Прочерк «-»</option>
