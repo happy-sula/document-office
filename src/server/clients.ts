@@ -54,7 +54,7 @@ export async function getClient(id: string) {
 
 /** Full card: requisites, finance summary, documents, orders, payments, expenses paid to it. */
 export async function getCounterpartyCard(id: string) {
-  const c = await q1(`SELECT c.*, ${FIN_SQL} FROM clients c WHERE c.id=$1`, [id]);
+  const c = await q1<Record<string, string>>(`SELECT c.*, ${FIN_SQL} FROM clients c WHERE c.id=$1`, [id]);
   if (!c) throw notFound("Контрагент не найден");
   const documents = await q(
     `SELECT d.id, d.doc_type, d.number, d.doc_date, d.status, d.payment_status, d.total::text, d.paid_amount::text, d.title, co.short_name AS company_name
@@ -77,7 +77,7 @@ export async function getCounterpartyCard(id: string) {
      FROM order_expenses e JOIN orders o ON o.id=e.order_id WHERE e.counterparty_id=$1 AND e.cancelled_at IS NULL ORDER BY e.expense_date DESC LIMIT 300`,
     [id],
   );
-  return { ...c, documents, orders, payments, expenses };
+  return Object.assign(c, { documents, orders, payments, expenses });
 }
 
 export async function createClient(input: unknown, userId: string) {

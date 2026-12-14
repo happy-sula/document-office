@@ -336,6 +336,9 @@ export function mappingFromDetection(d: DetectionResult): TemplateMapping {
 }
 
 // ---------- render ----------
+/** Max total height (pt) of item rows that still fits a readable single page. */
+export const ONE_PAGE_MAX_ITEMS_HEIGHT = 260;
+
 function estimateRowHeight(text: string, widthChars: number, baseHt: number, fontPt = 10): number {
   if (!text || widthChars <= 0) return baseHt;
   const charsPerLine = Math.max(4, Math.floor(widthChars * 1.15));
@@ -409,6 +412,7 @@ export async function renderXlsx(buf: Buffer, mapping: TemplateMapping, ctx: Ren
     };
 
     const out: string[] = [];
+    let itemsHeight = 0; // points taken by the item rows — decides whether "one page" is still readable
     for (const row of rows) {
       if (itemRow && row.r === itemRow) {
         for (let i = 0; i < n; i++) {
@@ -428,6 +432,7 @@ export async function renderXlsx(buf: Buffer, mapping: TemplateMapping, ctx: Ren
             }
             return rebuildCellRef(c, newR, (f) => retargetRowRefs(shiftF(f), row.r, i));
           });
+          itemsHeight += maxHt;
           let a = setAttr(row.attrs, "r", String(newR));
           if (maxHt > (Number(attr(row.attrs, "ht") || 0) || 15)) {
             a = setAttr(a, "ht", String(maxHt));
@@ -514,7 +519,10 @@ export async function renderXlsx(buf: Buffer, mapping: TemplateMapping, ctx: Ren
     }
 
     // PDF/print fitting
-    const pdf = mapping.pdf;
+    const pdf = mapping.pdf ? { ...mapping.pdf } : undefined;
+    // "One page" squeezes long tables into unreadable text: past ~1/2 of an A4 page of item rows
+    // the document flows onto further pages, still fitted to the page width.
+    if (pdf?.onePage && itemsHeight > ONE_PAGE_MAX_ITEMS_HEIGHT) pdf.onePage = false;
     if (pdf?.fitWidth) {
       if (/<sheetPr\b[^>]*\/>/.test(xml)) xml = xml.replace(/<sheetPr\b([^>]*)\/>/, `<sheetPr$1><pageSetUpPr fitToPage="1"/></sheetPr>`);
       else if (/<sheetPr\b/.test(xml)) {

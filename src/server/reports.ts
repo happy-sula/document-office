@@ -27,7 +27,7 @@ export async function financeReport(raw: Record<string, string | undefined>) {
   if (f.company_id) docWhere.push(`d.company_id=$${dp.push(f.company_id)}`);
   if (f.client_id) docWhere.push(`d.client_id=$${dp.push(f.client_id)}`);
   if (f.business_id) docWhere.push(`d.order_id IN (SELECT id FROM orders WHERE business_id=$${dp.push(f.business_id)})`);
-  const companies = await q(
+  const companies = await q<Record<string, string>>(
     `SELECT co.id, co.short_name AS name,
        coalesce(sum(d.total) FILTER (WHERE d.doc_date BETWEEN $1::date AND $2::date),0)::text AS invoiced,
        count(d.id) FILTER (WHERE d.doc_date BETWEEN $1::date AND $2::date)::int AS invoices_count,
@@ -50,7 +50,7 @@ export async function financeReport(raw: Record<string, string | undefined>) {
   );
   const byCompany = companies.map((c) => {
     const r = received.find((x) => x.company_id === c.id);
-    return { ...c, received: r?.received ?? "0", refunds: r?.refunds ?? "0" };
+    return Object.assign(c, { received: r?.received ?? "0", refunds: r?.refunds ?? "0" });
   });
   const unpaidInvoices = await q(
     `SELECT d.id, d.number, d.doc_date, d.due_date, d.total::text, d.paid_amount::text, d.client_name, co.short_name AS company_name
