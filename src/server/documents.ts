@@ -289,7 +289,8 @@ export async function reviseDocument(id: string, raw: unknown, reason: string, u
     if (input.company_id !== doc.company_id) throw bad("Нельзя сменить компанию у созданного документа. Создайте копию.");
     if (input.doc_type !== doc.doc_type) throw bad("Нельзя сменить тип созданного документа");
     await validateTemplate(input.template_id, doc.company_id, doc.doc_type, c);
-    const company = await companySnap(doc.company_id, c);
+    // a new version keeps the company requisites the document was issued with (changed requisites apply to new documents only)
+    const company = doc.data.company?.bin !== undefined ? doc.data.company : await companySnap(doc.company_id, c);
     const client = await resolveClient(input, userId, c);
     const data: DocData = { company, client: client.snap, items: input.items, fields: input.fields, extra: input.extra };
     const next: DocRow = { ...doc, data, doc_date: input.date, template_id: input.template_id ?? doc.template_id };

@@ -12,3 +12,7 @@ UPDATE users SET role='owner'
 
 -- Companies: several bank accounts (the first/default one is still mirrored into bank_name/bik/iik).
 ALTER TABLE companies ADD COLUMN IF NOT EXISTS bank_accounts jsonb NOT NULL DEFAULT '[]'::jsonb;
+
+-- Clients: actual address and КБе (filled by "Импортировать реквизиты"; empty for existing clients).
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS actual_address text NOT NULL DEFAULT '';
+ALTER TABLE clients ADD COLUMN IF NOT EXISTS kbe text NOT NULL DEFAULT '';
