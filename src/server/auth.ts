@@ -20,7 +20,7 @@ export async function usersCount(): Promise<number> {
   return Number(r?.n || 0);
 }
 
-export async function createUser(email: string, name: string, password: string, role = "admin") {
+export async function createUser(email: string, name: string, password: string, role = "owner") {
   if (password.length < 8) throw new Error("Пароль должен быть не короче 8 символов");
   const hash = await hashPassword(password);
   return q1<{ id: string }>("INSERT INTO users(email,name,password_hash,role) VALUES (lower($1),$2,$3,$4) RETURNING id", [email.trim(), name, hash, role]);
@@ -35,7 +35,7 @@ export async function tooManyAttempts(email: string, ip: string): Promise<boolea
 }
 
 export async function verifyLogin(email: string, password: string, ip: string) {
-  const u = await q1<{ id: string; password_hash: string }>("SELECT id, password_hash FROM users WHERE email=lower($1)", [email.trim()]);
+  const u = await q1<{ id: string; password_hash: string }>("SELECT id, password_hash FROM users WHERE email=lower($1) AND active", [email.trim()]);
   // constant-ish time even when user missing
   dummyHash ??= bcrypt.hashSync("dummy-password", 12);
   const ok = u ? await bcrypt.compare(password, u.password_hash) : (await bcrypt.compare(password, dummyHash), false);
@@ -78,7 +78,7 @@ async function serviceUser(req: NextRequest): Promise<SessionUser | null> {
   const given = Buffer.from(sha256(auth.slice(7).trim()), "hex");
   const expected = Buffer.from(SERVICE_TOKEN_HASH, "hex");
   if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) return null;
-  return q1<SessionUser>(`SELECT id, email, name, role, NULL AS "sessionId" FROM users WHERE role='admin' ORDER BY created_at LIMIT 1`);
+  return q1<SessionUser>(`SELECT id, email, name, role, NULL AS "sessionId" FROM users WHERE role IN ('owner','admin') AND active ORDER BY created_at LIMIT 1`);
 }
 
 export async function getSessionUser(req: NextRequest): Promise<SessionUser | null> {
@@ -88,7 +88,7 @@ export async function getSessionUser(req: NextRequest): Promise<SessionUser | nu
   if (!token) return null;
   const r = await q1<SessionUser>(
     `SELECT u.id, u.email, u.name, u.role, s.id AS "sessionId" FROM sessions s JOIN users u ON u.id=s.user_id
-     WHERE s.token_hash=$1 AND s.expires_at > now()`,
+     WHERE s.token_hash=$1 AND s.expires_at > now() AND u.active`,
     [sha256(token)],
   );
   return r;
