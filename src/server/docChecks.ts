@@ -136,7 +136,7 @@ export async function analyzeTemplate(templateId: string, version?: number): Pro
   const unknown = [...used].filter((v) => !known.has(v));
   const allowedItem = new Set(schema.itemVariables.map((k) => `item.${k}`));
   const foreignItemVars = [...used].filter((v) => v.startsWith("item.") && known.has(v) && !allowedItem.has(v));
-  const missingExpected = schema.expectedVariables.filter((v) => !used.has(v)).map((v) => ({ key: v, label: labelOf(docType, v) }));
+  const missingExpected = schema.expectedVariables.filter((v) => !used.has(v) && !used.has(`${v}_cap`)).map((v) => ({ key: v, label: labelOf(docType, v) }));
   // requisites of any company typed into the template as plain text
   const companies = await q<{ short_name: string; full_name: string; bin: string; iik: string; signer_name: string; director_name: string }>(
     "SELECT short_name, full_name, bin, iik, signer_name, director_name FROM companies",

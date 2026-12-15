@@ -105,7 +105,7 @@ describe("context variables by type", () => {
     });
     expect(ctx.items[0].work_date.text).toBe("10.12.2026");
     expect(ctx.items[1].work_date.text).toBe("-");
-    expect(ctx.items[0].report_info.text).toBe("");
+    expect(ctx.items[0].report_info.text).toBe("-");
     expect(ctx.vars.executor_name.text).toBe("Хапизов С. Н.");
     expect(ctx.vars.client_signer_name.text).toBe("Иванов И. И.");
     expect(ctx.vars.stock_info.text).toBe("Запасы заказчика не использовались");

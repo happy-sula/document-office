@@ -277,6 +277,90 @@ run("Document Office — integration", () => {
     expect((await db.q1<{ role: string }>("SELECT role FROM users WHERE id=$1", [ids.legacyUser]))!.role).toBe("owner");
   });
 
+  it("document types: Счёт, АВР, Накладная, Счёт-фактура — check, finalize, file content, PDF, revise", async () => {
+    const { createTemplate } = await import("../src/server/templatesService");
+    const checks = await import("../src/server/docChecks");
+    const { getFile } = await import("../src/server/storage");
+    await db.q(
+      "UPDATE companies SET director_name='Хапизов Султан Нурланович', signer_name='Хапизов С. Н.', bank_name='АО «Kaspi Bank»', bik='CASPKZKA', kbe='19', legal_address='Талгарский р-н, Амангельды, ул. Талғар 1' WHERE id=$1",
+      [ids.co1],
+    );
+    const fx = (n: string) => fs.readFileSync(`tests/fixtures/templates/${n}.xlsx`);
+    const tpl: Record<string, string> = {};
+    for (const t of ["invoice", "avr", "waybill", "esf"]) {
+      tpl[t] = (await createTemplate({ buf: fx(t), filename: `${t}.xlsx`, meta: { name: `Новый ${t}`, doc_type: t, company_id: ids.co1, is_default: false }, userId: ids.owner }))!.id as string;
+      const an = await checks.analyzeTemplate(tpl[t]);
+      expect([t, an.unknown, an.foreignItemVars, an.hardcoded]).toEqual([t, [], [], []]);
+      expect(an.itemRow).toBeTruthy();
+    }
+    // the legacy invoice template from production (requisites typed in) is still accepted, the analysis points at them
+    const legacyPath = "/mnt/project-files/document-office/templates/Счёт на оплату ИП 13 Sep (с полями).xlsx";
+    if (fs.existsSync(legacyPath)) {
+      const lt = (await createTemplate({ buf: fs.readFileSync(legacyPath), filename: "old.xlsx", meta: { name: "Старый счёт", doc_type: "invoice", company_id: ids.co1, is_default: false }, userId: ids.owner }))!.id as string;
+      const an = await checks.analyzeTemplate(lt);
+      expect(an.hardcoded.length).toBeGreaterThan(0);
+      tpl.legacy = lt;
+    }
+    const client = { name: "ТОО «Тест Клиент»", bin: "180540012345", address: "г. Алматы, пр. Абая 1", director_name: "Иванов И. И.", director_position: "Директор", kbe: "17" };
+    const base = { company_id: ids.co1, client, date: "2026-12-15" };
+    const inputs: Record<string, Record<string, unknown>> = {
+      invoice: { ...base, doc_type: "invoice", template_id: tpl.invoice, items: [{ name: "Печать баннера 3×6 м", unit: "шт", quantity: "2", unit_price: "15000" }], fields: { contract: "Договор №5 от 01.12.2026" } },
+      avr: { ...base, doc_type: "avr", template_id: tpl.avr, items: [{ name: "Монтаж", unit: "усл", quantity: "1", unit_price: "30000", work_date: "2026-12-14", report_info: "Фотоотчёт" }], fields: { contract: "Договор №5", executor_position: "ИП" } },
+      waybill: { ...base, doc_type: "waybill", template_id: tpl.waybill, items: [{ name: "Табличка ПВХ", code: "T-1", unit: "шт", qty_requested: "12", quantity: "10", unit_price: "1500", vat_rate: "none" }], fields: { responsible_person: "Хапизов С. Н.", received_by_name: "Петров П." } },
+      esf: { ...base, doc_type: "esf", template_id: tpl.esf, items: [{ name: "Наклейки", unit: "шт", quantity: "100", unit_price: "112", vat_rate: "12" }], fields: { turnover_date: "2026-12-15", vat_mode: "included" } },
+    };
+    // esf without the turnover date is blocked
+    const noTurnover = { ...inputs.esf, fields: { vat_mode: "included" } };
+    const c0 = await checks.checkDraft(documents.draftSchema.parse(noTurnover));
+    expect(c0.errors.join(" ")).toMatch(/оборота/i);
+    const expectIn: Record<string, string[]> = {
+      invoice: ["ТОО «Тест Клиент»", "180540012345", "Печать баннера 3×6 м", "040913501254", "Договор №5 от 01.12.2026", "ридцать тысяч"],
+      avr: ["Монтаж", "Фотоотчёт", "Иванов И. И.", "Договор №5", "14.12.2026"],
+      waybill: ["Табличка ПВХ", "T-1", "12", "Десять", "Петров П."],
+      esf: ["Наклейки", "15.12.2026", "1200.00", "11200.00", "12%", "Условия оплаты по договору (контракту): Безналичный расчет Пункт", "Способ отправления: Самовывоз"],
+    };
+    for (const t of ["invoice", "avr", "waybill", "esf"]) {
+      const parsed = documents.draftSchema.parse(inputs[t]);
+      const chk = await checks.checkDraft(parsed);
+      expect([t, chk.errors]).toEqual([t, []]);
+      const d = await documents.saveDraft(null, inputs[t], ids.owner);
+      const r = await documents.finalizeDocument(d.id, ids.owner);
+      expect(r.number).toBeTruthy();
+      const row = await db.q1<{ source_file_id: string; total: string; data: { fields: Record<string, string>; items: Record<string, string>[] } }>("SELECT source_file_id, total::text, data FROM documents WHERE id=$1", [d.id]);
+      const f = (await getFile(row!.source_file_id))!;
+      const z = await JSZip.loadAsync(f.data);
+      let xml = "";
+      for (const n of Object.keys(z.files).filter((n) => /sheet\d*\.xml$|sharedStrings\.xml$/.test(n))) xml += await z.file(n)!.async("string");
+      const text = xml.replace(/<[^>]+>/g, " ").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/[\s\u00a0]+/g, " ");
+      expect(text).not.toMatch(/\{\{/);
+      if (process.env.DUMP_TEXT) console.log(t, text.replace(/\s+/g, " ").slice(0, 3000));
+      for (const s of expectIn[t]) expect([t, s, text.includes(s)]).toEqual([t, s, true]);
+      ids[`t_${t}`] = d.id;
+      if (t === "esf") expect(row!.total).toBe("11200.00");
+      if (t === "waybill") expect(row!.data.items[0].qty_requested).toBe("12");
+      const pdf = await documents.ensurePdf(d.id);
+      if (["/usr/bin/soffice", "/usr/bin/libreoffice"].some((x) => fs.existsSync(x))) expect([t, pdf]).toEqual([t, { ok: true }]);
+      if (pdf.ok) {
+        const pr = await db.q1<{ pdf_file_id: string }>("SELECT pdf_file_id FROM documents WHERE id=$1", [d.id]);
+        expect((await getFile(pr!.pdf_file_id))!.data.subarray(0, 4).toString()).toBe("%PDF");
+      }
+    }
+    // revise an esf: new version, type-specific fields kept
+    await documents.reviseDocument(ids.t_esf, { ...inputs.esf, items: [{ name: "Наклейки", unit: "шт", quantity: "200", unit_price: "112", vat_rate: "12" }] }, "увеличено количество", ids.owner);
+    const rv = await db.q1<{ total: string; data: { fields: Record<string, string> } }>("SELECT total::text, data FROM documents WHERE id=$1", [ids.t_esf]);
+    expect(rv!.total).toBe("22400.00");
+    expect(rv!.data.fields.turnover_date).toBe("2026-12-15");
+    expect((await db.q("SELECT 1 FROM document_versions WHERE document_id=$1", [ids.t_esf])).length).toBe(2);
+    // legacy template still renders with the new engine
+    if (tpl.legacy) {
+      const d = await documents.saveDraft(null, { ...inputs.invoice, template_id: tpl.legacy }, ids.owner);
+      await documents.finalizeDocument(d.id, ids.owner);
+      expect((await db.q1<{ total: string }>("SELECT total::text FROM documents WHERE id=$1", [d.id]))!.total).toBe("30000.00");
+    }
+    // old documents (data without the new fields) still re-render: the legacy invoice from the first test
+    await documents.reviseDocument(ids.inv, { company_id: ids.co1, doc_type: "invoice", template_id: ids.tInv, client_id: ids.client, client: { name: "ТОО Новое имя", bin: "", address: "г. Алматы" }, date: "2026-12-14", items: [{ name: "Услуга X", unit: "шт", quantity: "3", unit_price: "25000" }] }, "повтор после обновления", ids.owner);
+  }, 120_000);
+
   it("integrity check passes", async () => {
     const r = await backup.integrityCheck(db.pool());
     expect(r.checks.filter((c) => !c.ok)).toEqual([]);

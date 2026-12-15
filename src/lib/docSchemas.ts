@@ -165,6 +165,7 @@ export const COMMON_VARIABLES: VarDef[] = [
   { key: "items_count", label: "Количество позиций", group: "Итоги" },
   { key: "total_quantity", label: "Итого количество", group: "Итоги" },
   { key: "total_quantity_words", label: "Итого количество прописью", group: "Итоги" },
+  { key: "total_quantity_words_cap", label: "Итого количество прописью (с заглавной)", group: "Итоги" },
   { key: "total_amount", label: "Итоговая сумма (с НДС)", group: "Итоги" },
   { key: "vat_amount", label: "Сумма НДС", group: "Итоги" },
   { key: "total_without_vat", label: "Сумма без НДС", group: "Итоги" },
@@ -387,8 +388,8 @@ const taxInvoice: DocSchema = {
       title: "Информация о поставке",
       fields: [
         { key: "destination", label: "Пункт назначения", fallbackFrom: "client.address", wide: true, maxLength: 500 },
-        { key: "payment_terms", label: "Условия оплаты по договору", initial: "Безналичный расчет", maxLength: 500 },
-        { key: "dispatch_method", label: "Способ отправления", initial: "Самовывоз", maxLength: 200 },
+        { key: "payment_terms", label: "Условия оплаты по договору", initial: "Безналичный расчет", fallback: "Безналичный расчет", maxLength: 500 },
+        { key: "dispatch_method", label: "Способ отправления", initial: "Самовывоз", fallback: "Самовывоз", maxLength: 200 },
         { key: "poa", label: "Поставка по доверенности", fallback: "Без доверенности", maxLength: 300 },
         { key: "ttn", label: "Товарно-транспортная накладная", maxLength: 200 },
         { key: "consignor", label: "Грузоотправитель (БИН, наименование, адрес)", fallbackFrom: "company.line", wide: true, maxLength: 500 },

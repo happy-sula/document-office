@@ -293,7 +293,8 @@ export function buildContext(opts: { docType: string; number: string; date: stri
     excise_rate: txt(l.excise_rate),
     excise: l.excise ? money(l.excise) : txt(""),
     work_date: txt(l.work_date ? ruDate(l.work_date) : workDate),
-    report_info: txt(l.report_info),
+    // АВР Р-1: an empty «Сведения об отчёте» prints «-», as the old templates had it typed in the row
+    report_info: txt((l.report_info || "").trim() || (schema.id === "avr" ? "-" : "")),
   }));
   return { vars, items };
 }
