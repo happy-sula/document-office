@@ -59,10 +59,12 @@ export function FieldBlock({
               </Select>
             ) : (
               <div className="flex gap-1">
-                <Input value={v} maxLength={f.maxLength} placeholder={fb} disabled={disabled} onChange={(e) => setField(f.key, e.target.value)} />
+                <div className="min-w-0 flex-1">
+                  <Input value={v} maxLength={f.maxLength} placeholder={fb} disabled={disabled} onChange={(e) => setField(f.key, e.target.value)} />
+                </div>
                 {pickable && (
-                  <Select
-                    className="w-32 shrink-0"
+                  <div className="w-36 shrink-0">
+                    <Select
                     value=""
                     title="Подставить из справочника"
                     disabled={disabled}
@@ -90,6 +92,7 @@ export function FieldBlock({
                       ))}
                     </optgroup>
                   </Select>
+                  </div>
                 )}
               </div>
             )}

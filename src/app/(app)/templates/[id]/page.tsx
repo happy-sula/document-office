@@ -307,7 +307,9 @@ export default function TemplatePage({ params }: { params: Promise<{ id: string 
                         );
                       })}
                       <div className="flex flex-wrap items-center gap-2 bg-surface px-3 py-2">
-                        <Input className="w-24" placeholder="K" value={newCol} onChange={(e) => setNewCol(e.target.value.toUpperCase().replace(/[^A-Z]/g, ""))} />
+                        <div className="w-24">
+                          <Input placeholder="K" value={newCol} onChange={(e) => setNewCol(e.target.value.toUpperCase().replace(/[^A-Z]/g, ""))} />
+                        </div>
                         <Button
                           size="sm"
                           onClick={() => {

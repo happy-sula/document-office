@@ -106,7 +106,12 @@ export async function checkDraft(input: DraftInput): Promise<DraftCheck> {
         const ctx = buildContext({ docType: input.doc_type, number, date: input.date, data });
         const r = await checkRendered(input.doc_type, t, ctx);
         base.errors.push(...r.errors);
-        base.warnings.push(...r.warnings);
+        // an empty client/company field is already reported by the form check — don't repeat it
+        const dup = (w: string) => {
+          const m = /^Пустое значение: [^:]+: (.+?) —/.exec(w);
+          return Boolean(m && base.warnings.some((b) => b.includes(`«${m[1]}»`)));
+        };
+        base.warnings.push(...r.warnings.filter((w) => !dup(w)));
       }
     }
   }
