@@ -9,6 +9,7 @@ import { Badge, Button, Card, LinkButton, Modal, PageHeader, Spinner, confirmAct
 import { StatusBadge, SyncBadge } from "@/components/Catalog";
 import { PaymentCard, PaymentBadge, type Payment } from "@/components/Finance";
 import { MetaCard, QuickEdit, type EditPayload } from "@/components/QuickEdit";
+import { ItemsView, type FormItem } from "@/components/docForms/ItemsTable";
 import { useMe } from "@/components/Shell";
 
 const statusLabel = (v: unknown) => STATUSES.find((x) => x.id === v)?.label ?? String(v ?? "—");
@@ -54,7 +55,7 @@ type Doc = {
   pending_changes?: EditPayload | null;
   pending_at?: string | null;
   payments?: Payment[];
-  data: { client?: { name: string; bin: string; address: string }; items?: { name: string; unit: string; quantity: string; unit_price: string }[]; fields?: Record<string, string>; imported_from?: string };
+  data: { client?: { name: string; bin: string; address: string }; items?: FormItem[]; fields?: Record<string, string>; imported_from?: string; company?: { vat_payer?: boolean; vat_rate?: string } };
   events: { id: number; action: string; details: Record<string, unknown>; at: string; user_name: string | null }[];
   versions: { id: string; version: number; reason: string; created_at: string; source_file_id: string; pdf_file_id: string | null; drive_file_id: string | null }[];
   related: { id: string; doc_type: string; number: string; doc_date: string; status: string; title: string }[];
@@ -219,32 +220,7 @@ export default function DocumentPage({ params }: { params: Promise<{ id: string 
           )}
           {!!doc.data.items?.length && (
             <Card title="Позиции">
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead className="bg-surface text-left text-xs text-muted">
-                    <tr>
-                      <th className="px-3 py-2">№</th>
-                      <th className="px-3 py-2">Наименование</th>
-                      <th className="px-3 py-2 text-right">Кол-во</th>
-                      <th className="px-3 py-2">Ед.</th>
-                      <th className="px-3 py-2 text-right">Цена</th>
-                      <th className="px-3 py-2 text-right">Сумма</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {doc.data.items.map((it, i) => (
-                      <tr key={i} className="border-t border-line">
-                        <td className="px-3 py-2">{i + 1}</td>
-                        <td className="px-3 py-2">{it.name}</td>
-                        <td className="px-3 py-2 text-right tabular">{it.quantity}</td>
-                        <td className="px-3 py-2">{it.unit}</td>
-                        <td className="px-3 py-2 text-right tabular">{fmtMoney(it.unit_price, false)}</td>
-                        <td className="px-3 py-2 text-right tabular">{fmtMoney(Math.round(Number(it.quantity) * Number(it.unit_price) * 100) / 100, false)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <ItemsView docType={doc.doc_type} items={doc.data.items as FormItem[]} company={doc.data.company} fields={doc.data.fields || {}} />
             </Card>
           )}
           <Card title="История изменений">
