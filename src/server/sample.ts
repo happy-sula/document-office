@@ -36,12 +36,27 @@ export async function sampleContext(companyId: string | null, docType: string) {
     date: todayAlmaty(),
     data: {
       company,
-      client: { name: "ТОО «Образец Клиента»", bin: "123456789012", address: "г. Астана, ул. Примерная, 1" },
+      client: {
+        name: "ТОО «Образец Клиента»",
+        bin: "123456789012",
+        address: "г. Астана, ул. Примерная, 1",
+        iik: "KZ000000000000000001",
+        bank_name: "АО «Банк Клиента»",
+        bik: "XXXXKZKB",
+        director_name: "Петров Пётр Петрович",
+        director_position: "Директор",
+      },
       items: [
-        { name: "Пример услуги №1", unit: "шт", quantity: "2", unit_price: "15000" },
-        { name: "Пример услуги №2 с длинным наименованием для проверки переноса строк в таблице", unit: "усл", quantity: "1", unit_price: "7500.50" },
+        { name: "Пример позиции №1", code: "0001", unit: "шт", quantity: "2", qty_requested: "2", unit_price: "15000", work_date: todayAlmaty(), report_info: "" },
+        { name: "Пример позиции №2 с длинным наименованием для проверки переноса строк в таблице", code: "0002", unit: "усл", quantity: "1", qty_requested: "1", unit_price: "7500.50" },
       ],
-      fields: { contract: "Без договора", work_date_mode: "current" },
+      fields: {
+        contract: "Без договора",
+        work_date_mode: "current",
+        turnover_date: todayAlmaty(),
+        payment_terms: "Безналичный расчет",
+        dispatch_method: "Самовывоз",
+      },
     },
   });
 }

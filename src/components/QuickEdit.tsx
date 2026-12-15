@@ -1,10 +1,13 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { apiFetch, fmtMoney } from "@/lib/client";
+import { checkDocument, schemaFor } from "@/lib/docSchemas";
 import { Button, Card, Field, Input, Modal, Textarea, confirmAction, cx, useToast } from "./ui";
+import { ItemsTable, calcItems, type FormItem } from "./docForms/ItemsTable";
 
-type Item = { name: string; unit: string; quantity: string; unit_price: string; code?: string; work_date?: string };
+type Item = FormItem;
 type Client = { name: string; bin: string; address: string; [k: string]: string | undefined };
 export type EditPayload = {
   company_id: string;
@@ -38,11 +41,10 @@ export type QuickDoc = {
   due_date?: string | null;
   pending_changes?: EditPayload | null;
   pending_at?: string | null;
-  data: { client?: Client; items?: Item[]; fields?: Record<string, string>; extra?: Record<string, string>; number_requested?: string };
+  data: { client?: Client; items?: Item[]; fields?: Record<string, string>; extra?: Record<string, string>; number_requested?: string; company?: { vat_payer?: boolean; vat_rate?: string } };
 };
 
 const num = (v: string) => Number(String(v || "").replace(/\s/g, "").replace(",", ".")) || 0;
-const lineSum = (it: Item) => Math.round(num(it.quantity) * num(it.unit_price) * 100) / 100;
 
 /** The current content of the document as the editor payload (saved pending changes win). */
 export function basePayload(doc: QuickDoc): EditPayload {
@@ -153,29 +155,30 @@ export function QuickEdit({ doc, canEdit, onChange }: { doc: QuickDoc; canEdit: 
     if (!edit) setP(base);
   }, [base, edit]);
   const dirty = JSON.stringify(p) !== JSON.stringify(base);
-  const total = p.items.reduce((a, it) => a + lineSum(it), 0);
+  const schema = schemaFor(doc.doc_type);
   const hasPending = Boolean(doc.pending_changes);
 
   if (doc.source !== "site") return null;
 
   const setClient = (k: string, v: string) => setP((x) => ({ ...x, client: { ...x.client, [k]: v } }));
   const setField = (k: string, v: string) => setP((x) => ({ ...x, fields: { ...x.fields, [k]: v } }));
-  const setItem = (i: number, k: keyof Item, v: string) => setP((x) => ({ ...x, items: x.items.map((it, j) => (j === i ? { ...it, [k]: v } : it)) }));
 
+  /** The same rules of the document type as the full form and the server. */
   function check(): string | null {
     if (!p.date) return "Укажите дату";
-    if (p.client.bin && !/^\d{12}$/.test(p.client.bin)) return "ИИН/БИН — 12 цифр";
-    if (!p.items.length) return "Добавьте хотя бы одну позицию";
-    for (const [i, it] of p.items.entries()) {
-      if (!it.name.trim()) return `Позиция ${i + 1}: укажите наименование`;
-      if (!(num(it.quantity) > 0)) return `Позиция ${i + 1}: количество должно быть больше 0`;
-      if (num(it.unit_price) < 0 || String(it.unit_price).trim() === "") return `Позиция ${i + 1}: укажите цену`;
-    }
-    return null;
+    const r = checkDocument({ doc_type: doc.doc_type, date: p.date, client: p.client, company: null, items: p.items, fields: p.fields }, { forGenerate: true });
+    return r.errors[0] ?? null;
   }
+  const numOrEmpty = (v: string | undefined) => (String(v ?? "").trim() === "" ? "" : String(num(v!)));
   const clean = (x: EditPayload): EditPayload => ({
     ...x,
-    items: x.items.map((it) => ({ ...it, quantity: String(num(it.quantity)), unit_price: String(num(it.unit_price)) })),
+    items: x.items.map((it) => ({
+      ...it,
+      quantity: String(num(it.quantity)),
+      unit_price: String(num(it.unit_price)),
+      ...(it.qty_requested !== undefined ? { qty_requested: numOrEmpty(it.qty_requested) } : {}),
+      ...(it.excise_amount !== undefined ? { excise_amount: numOrEmpty(it.excise_amount) } : {}),
+    })),
   });
 
   async function save() {
@@ -276,18 +279,18 @@ export function QuickEdit({ doc, canEdit, onChange }: { doc: QuickDoc; canEdit: 
       {!edit ? (
         <div className="p-4 text-sm">
           {!isDraft && <p className="mb-2 text-xs text-muted">Готовый документ. Изменения сохраняются отдельно и применяются только новой версией PDF — старые версии остаются в истории.</p>}
-          <Preview p={hasPending ? base : basePayload({ ...doc, pending_changes: null })} />
+          <Preview p={hasPending ? base : basePayload({ ...doc, pending_changes: null })} docType={doc.doc_type} company={doc.data.company} />
         </div>
       ) : (
         <div className="space-y-3 p-4">
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Заказчик">
+            <Field label={schema.clientRole}>
               <Input value={p.client.name} onChange={(e) => setClient("name", e.target.value)} />
             </Field>
             <Field label="ИИН/БИН">
               <Input value={p.client.bin} inputMode="numeric" maxLength={12} onChange={(e) => setClient("bin", e.target.value.replace(/\D/g, ""))} />
             </Field>
-            <Field label="Адрес заказчика" className="sm:col-span-2">
+            <Field label="Адрес" className="sm:col-span-2">
               <Input value={p.client.address} onChange={(e) => setClient("address", e.target.value)} />
             </Field>
             <Field label="Договор" hint="Пусто — «Без договора»">
@@ -297,58 +300,16 @@ export function QuickEdit({ doc, canEdit, onChange }: { doc: QuickDoc; canEdit: 
               <Input type="date" value={p.date} onChange={(e) => setP((x) => ({ ...x, date: e.target.value }))} />
             </Field>
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[620px] text-sm">
-              <thead className="text-left text-xs text-muted">
-                <tr>
-                  <th className="py-1 pr-2">Наименование</th>
-                  <th className="w-20 py-1 pr-2">Кол-во</th>
-                  <th className="w-20 py-1 pr-2">Ед.</th>
-                  <th className="w-28 py-1 pr-2">Цена</th>
-                  <th className="w-28 py-1 pr-2 text-right">Сумма</th>
-                  <th className="w-8" />
-                </tr>
-              </thead>
-              <tbody>
-                {p.items.map((it, i) => (
-                  <tr key={i} className="align-top">
-                    <td className="py-1 pr-2">
-                      <Textarea rows={1} value={it.name} onChange={(e) => setItem(i, "name", e.target.value)} className="min-h-9" />
-                    </td>
-                    <td className="py-1 pr-2">
-                      <Input value={it.quantity} inputMode="decimal" onChange={(e) => setItem(i, "quantity", e.target.value)} />
-                    </td>
-                    <td className="py-1 pr-2">
-                      <Input value={it.unit} onChange={(e) => setItem(i, "unit", e.target.value)} />
-                    </td>
-                    <td className="py-1 pr-2">
-                      <Input value={it.unit_price} inputMode="decimal" onChange={(e) => setItem(i, "unit_price", e.target.value)} />
-                    </td>
-                    <td className="py-2 pr-2 text-right tabular">{fmtMoney(lineSum(it), false)}</td>
-                    <td className="py-1">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        title="Удалить позицию"
-                        disabled={p.items.length <= 1}
-                        onClick={() => setP((x) => ({ ...x, items: x.items.filter((_, j) => j !== i) }))}
-                      >
-                        ✕
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="-mx-2 sm:-mx-4">
+            <ItemsTable docType={doc.doc_type} items={p.items} onChange={(items) => setP((x) => ({ ...x, items }))} company={doc.data.company} fields={p.fields} />
           </div>
-          <div className="flex items-center justify-between text-sm">
-            <Button size="sm" onClick={() => setP((x) => ({ ...x, items: [...x.items, { name: "", unit: "шт", quantity: "1", unit_price: "" }] }))}>
-              + Позиция
-            </Button>
-            <span>
-              Итого: <b className="tabular">{fmtMoney(total)}</b>
-            </span>
-          </div>
+          <p className="text-xs text-muted">
+            Поля «{schema.title}» ({schema.blocks.map((b) => b.title.toLowerCase()).join(", ")}) —{" "}
+            <Link className="text-accent" href={`/documents/${doc.id}/edit`}>
+              в полной форме
+            </Link>
+            .
+          </p>
           <div className="sticky bottom-0 flex flex-wrap justify-end gap-2 border-t border-line bg-white pt-3">
             <Button
               variant="ghost"
@@ -386,10 +347,12 @@ export function QuickEdit({ doc, canEdit, onChange }: { doc: QuickDoc; canEdit: 
   );
 }
 
-function Preview({ p }: { p: EditPayload }) {
+function Preview({ p, docType, company }: { p: EditPayload; docType: string; company?: { vat_payer?: boolean; vat_rate?: string } }) {
+  const s = schemaFor(docType);
+  const calc = calcItems(docType, p.items, { vat_payer: Boolean(company?.vat_payer), vat_rate: company?.vat_rate ?? "0" }, p.fields);
   return (
     <dl className="grid gap-x-4 gap-y-1 sm:grid-cols-[140px_minmax(0,1fr)]">
-      <dt className="text-muted">Заказчик</dt>
+      <dt className="text-muted">{s.clientRole}</dt>
       <dd className="break-words">{p.client.name || "—"}</dd>
       <dt className="text-muted">ИИН/БИН</dt>
       <dd>{p.client.bin || "—"}</dd>
@@ -397,9 +360,16 @@ function Preview({ p }: { p: EditPayload }) {
       <dd className="break-words">{p.client.address || "—"}</dd>
       <dt className="text-muted">Договор</dt>
       <dd className="break-words">{p.fields.contract || "Без договора"}</dd>
+      {docType === "esf" && (
+        <>
+          <dt className="text-muted">Дата оборота</dt>
+          <dd>{p.fields.turnover_date ? p.fields.turnover_date.split("-").reverse().join(".") : <span className="text-red-600">не указана</span>}</dd>
+        </>
+      )}
       <dt className="text-muted">Позиций</dt>
       <dd>
-        {p.items.length} · {fmtMoney(p.items.reduce((a, it) => a + lineSum(it), 0))}
+        {p.items.length} · {calc ? fmtMoney(calc.total) : "—"}
+        {calc && Number(calc.vat) > 0 ? ` · НДС ${fmtMoney(calc.vat)}` : ""}
       </dd>
     </dl>
   );

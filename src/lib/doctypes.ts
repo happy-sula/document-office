@@ -1,3 +1,5 @@
+import { COMMON_VARIABLES, DOC_SCHEMAS, ITEM_VARIABLE_LABELS } from "./docSchemas";
+
 export const DOC_TYPES = [
   { id: "invoice", label: "Счёт на оплату", plural: "Счета на оплату", short: "Счёт", fileLabel: "Счёт на оплату" },
   { id: "avr", label: "АВР", plural: "АВР", short: "АВР", fileLabel: "АВР" },
@@ -61,68 +63,10 @@ export const PAYMENT_LABELS: Record<string, string> = { unpaid: "Не оплач
 export const PAY_METHODS: Record<string, string> = { "": "—", cash: "Наличные", card: "Карта", transfer: "Безнал. перевод", kaspi: "Kaspi", other: "Другое" };
 export const AVR_LABELS: Record<string, string> = { none: "Нет АВР", created: "АВР создан", signed: "АВР подписан", na: "—" };
 
-/** Template variables available in documents. */
-export const VARIABLES: { key: string; label: string; group: string }[] = [
-  { key: "document_number", label: "Номер документа", group: "Документ" },
-  { key: "document_date", label: "Дата документа (ДД.ММ.ГГГГ)", group: "Документ" },
-  { key: "document_date_long", label: "Дата прописью («10» декабря 2026 г.)", group: "Документ" },
-  { key: "document_title", label: "Название документа", group: "Документ" },
-  { key: "work_date", label: "Дата выполнения работ (АВР)", group: "Документ" },
-  { key: "contract", label: "Договор (номер/«Без договора»)", group: "Документ" },
-  { key: "basis", label: "Основание", group: "Документ" },
-  { key: "contract_subject", label: "Предмет договора", group: "Договор" },
-  { key: "payment_terms", label: "Порядок оплаты", group: "Договор" },
-  { key: "deadline", label: "Сроки", group: "Договор" },
-  { key: "liability", label: "Ответственность", group: "Договор" },
-  { key: "notes", label: "Примечание", group: "Документ" },
-  { key: "company_name", label: "Компания: полное наименование", group: "Компания" },
-  { key: "company_short_name", label: "Компания: краткое наименование", group: "Компания" },
-  { key: "company_bin", label: "Компания: ИИН/БИН", group: "Компания" },
-  { key: "company_address", label: "Компания: юр. адрес", group: "Компания" },
-  { key: "company_actual_address", label: "Компания: факт. адрес", group: "Компания" },
-  { key: "company_phone", label: "Компания: телефон", group: "Компания" },
-  { key: "company_email", label: "Компания: email", group: "Компания" },
-  { key: "company_bank", label: "Компания: банк", group: "Компания" },
-  { key: "company_bik", label: "Компания: БИК", group: "Компания" },
-  { key: "company_iik", label: "Компания: ИИК", group: "Компания" },
-  { key: "company_kbe", label: "Компания: Кбе", group: "Компания" },
-  { key: "company_knp", label: "Компания: КНП", group: "Компания" },
-  { key: "company_nickname", label: "Компания: никнейм", group: "Компания" },
-  { key: "director_name", label: "Руководитель", group: "Компания" },
-  { key: "director_position", label: "Должность руководителя", group: "Компания" },
-  { key: "signer_name", label: "Подписант", group: "Компания" },
-  { key: "signer_short", label: "Подписант кратко (Фамилия И. О.)", group: "Компания" },
-  { key: "signer_basis", label: "Основание полномочий", group: "Компания" },
-  { key: "client_name", label: "Заказчик: наименование", group: "Заказчик" },
-  { key: "client_bin", label: "Заказчик: ИИН/БИН", group: "Заказчик" },
-  { key: "client_address", label: "Заказчик: адрес", group: "Заказчик" },
-  { key: "client_phone", label: "Заказчик: телефон", group: "Заказчик" },
-  { key: "client_email", label: "Заказчик: email", group: "Заказчик" },
-  { key: "client_bank", label: "Заказчик: банк", group: "Заказчик" },
-  { key: "client_bik", label: "Заказчик: БИК", group: "Заказчик" },
-  { key: "client_iik", label: "Заказчик: ИИК", group: "Заказчик" },
-  { key: "client_director", label: "Заказчик: руководитель", group: "Заказчик" },
-  { key: "service_name", label: "Первая позиция: наименование", group: "Позиции" },
-  { key: "quantity", label: "Первая позиция: количество", group: "Позиции" },
-  { key: "unit", label: "Первая позиция: ед. изм.", group: "Позиции" },
-  { key: "unit_price", label: "Первая позиция: цена", group: "Позиции" },
-  { key: "items_count", label: "Количество позиций", group: "Итоги" },
-  { key: "total_quantity", label: "Итого количество", group: "Итоги" },
-  { key: "total_amount", label: "Итоговая сумма", group: "Итоги" },
-  { key: "vat_amount", label: "В том числе НДС", group: "Итоги" },
-  { key: "total_without_vat", label: "Сумма без НДС", group: "Итоги" },
-  { key: "amount_words", label: "Сумма прописью (… тенге 00 тиын)", group: "Итоги" },
-  { key: "amount_words_cap", label: "Сумма прописью с заглавной", group: "Итоги" },
-  { key: "amount_int_words", label: "Сумма прописью без тенге", group: "Итоги" },
-];
+/** Template variables of all document types (per-type lists: variablesFor() in docSchemas). */
+export const VARIABLES: { key: string; label: string; group: string }[] = (() => {
+  const seen = new Set<string>();
+  return [...COMMON_VARIABLES, ...Object.values(DOC_SCHEMAS).flatMap((s) => s.variables)].filter((v) => !seen.has(v.key) && seen.add(v.key));
+})();
 
-export const ITEM_FIELDS: { key: string; label: string }[] = [
-  { key: "item.index", label: "№ п/п" },
-  { key: "item.code", label: "Код" },
-  { key: "item.name", label: "Наименование" },
-  { key: "item.work_date", label: "Дата выполнения" },
-  { key: "item.unit", label: "Ед. изм." },
-  { key: "item.quantity", label: "Количество" },
-  { key: "item.unit_price", label: "Цена" },
-  { key: "item.amount", label: "Сумма" },
-];
+export const ITEM_FIELDS: { key: string; label: string }[] = Object.entries(ITEM_VARIABLE_LABELS).map(([k, label]) => ({ key: `item.${k}`, label }));
