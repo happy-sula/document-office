@@ -156,3 +156,36 @@ export function integerWords(v: string | number, capitalize = false): string {
   const w = integerToWords(BigInt(s.replace("-", "").split(".")[0]));
   return capitalize ? w[0].toUpperCase() + w.slice(1) : w;
 }
+
+/** VAT added on top of a net amount: net * rate / 100 */
+export function vatOnTop(net: string, ratePercent: string | number): string {
+  const n = parseDecimal(net, 2);
+  const r = parseDecimal(ratePercent, 2);
+  if (r === BigInt(0)) return "0.00";
+  return formatScaled(divRound(n * r, TEN(4)), 2);
+}
+
+const FRACTION_NAMES: [string, string, string][] = [
+  ["десятая", "десятых", "десятых"],
+  ["сотая", "сотых", "сотых"],
+  ["тысячная", "тысячных", "тысячных"],
+];
+function feminine(words: string): string {
+  return words.replace(/(^|\s)один$/, "$1одна").replace(/(^|\s)два$/, "$1две");
+}
+
+/** Quantity in words: "3" -> "три", "2.5" -> "две целых пять десятых" */
+export function quantityInWords(q: string | number, capitalize = false): string {
+  const s = normalizeQty(q);
+  const [ip, fp = ""] = s.replace("-", "").split(".");
+  let words: string;
+  if (!fp) words = integerToWords(BigInt(ip));
+  else {
+    const iw = feminine(integerToWords(BigInt(ip)));
+    const fn = Number(fp);
+    const fw = feminine(integerToWords(BigInt(fn)));
+    words = `${iw} ${plural(Number(ip), ["целая", "целых", "целых"])} ${fw} ${plural(fn, FRACTION_NAMES[fp.length - 1])}`;
+  }
+  if (s.startsWith("-")) words = "минус " + words;
+  return capitalize ? words[0].toUpperCase() + words.slice(1) : words;
+}

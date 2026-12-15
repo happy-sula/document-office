@@ -5,7 +5,8 @@ import { audit, docEvent } from "./audit";
 import { HttpError, bad, notFound } from "./http";
 import { saveFile, getFile } from "./storage";
 import { reserveNumber, noteManualNumber, peekNumber } from "./numbering";
-import { buildContext, computeTotals, type DocData, type CompanySnap } from "./context";
+import { buildContext, computeDoc, type DocData, type CompanySnap } from "./context";
+import { checkDocument } from "@/lib/docSchemas";
 import { renderTemplate, mimeFor } from "./templatesService";
 import { toPdf } from "./pdf";
 import { todayAlmaty, isIsoDate, ruDate, yearOf } from "./dates";
@@ -21,6 +22,23 @@ export const itemSchema = z.object({
   quantity: money.refine((v) => /^\d+(\.\d{1,3})?$/.test(v) && Number(v) > 0, "Количество должно быть > 0 (до 3 знаков)"),
   unit_price: money.refine((v) => /^\d+(\.\d{1,2})?$/.test(v), "Цена: число, до 2 знаков после запятой"),
   work_date: z.string().optional().default(""),
+  report_info: z.string().trim().max(500).optional(),
+  qty_requested: z
+    .union([z.string(), z.number()])
+    .optional()
+    .transform((v) => (v === undefined ? undefined : String(v).replace(/\s/g, "").replace(",", ".")))
+    .refine((v) => v === undefined || v === "" || /^\d+(\.\d{1,3})?$/.test(v), "Количество «подлежит отпуску»: число (до 3 знаков)"),
+  vat_rate: z
+    .string()
+    .trim()
+    .optional()
+    .refine((v) => v === undefined || v === "" || v === "none" || (/^\d+(\.\d{1,2})?$/.test(v) && Number(v) <= 100), "Ставка НДС: «Без НДС» или процент"),
+  excise_rate: z.string().trim().max(30).optional(),
+  excise_amount: z
+    .union([z.string(), z.number()])
+    .optional()
+    .transform((v) => (v === undefined ? undefined : String(v).replace(/\s/g, "").replace(",", ".")))
+    .refine((v) => v === undefined || v === "" || /^\d+(\.\d{1,2})?$/.test(v), "Сумма акциза: число"),
 });
 
 const clientInline = z.object({
@@ -33,6 +51,8 @@ const clientInline = z.object({
   bik: z.string().trim().max(20).optional().default(""),
   iik: z.string().trim().max(40).optional().default(""),
   director_name: z.string().trim().max(200).optional().default(""),
+  director_position: z.string().trim().max(200).optional().default(""),
+  kbe: z.string().trim().max(10).optional().default(""),
 });
 
 export const draftSchema = z.object({
@@ -40,25 +60,17 @@ export const draftSchema = z.object({
   doc_type: z.enum(DOC_TYPE_IDS),
   template_id: z.string().uuid().nullable().optional(),
   client_id: z.string().uuid().nullable().optional(),
-  client: clientInline.default({ name: "", bin: "", address: "", phone: "", email: "", bank_name: "", bik: "", iik: "", director_name: "" }),
+  client: clientInline.default({ name: "", bin: "", address: "", phone: "", email: "", bank_name: "", bik: "", iik: "", director_name: "", director_position: "", kbe: "" }),
   save_client: z.boolean().optional(),
   number: z.string().trim().max(50).optional().default(""),
   date: z.string().refine(isIsoDate, "Некорректная дата"),
   items: z.array(itemSchema).max(500).default([]),
+  // Document fields of every type (see src/lib/docSchemas.ts); unknown keys are kept, values are text.
   fields: z
-    .object({
-      contract: z.string().max(500).optional(),
-      basis: z.string().max(500).optional(),
-      work_date_mode: z.enum(["current", "manual", "dash"]).optional(),
-      work_date: z.string().optional(),
-      contract_subject: z.string().max(5000).optional(),
-      payment_terms: z.string().max(5000).optional(),
-      deadline: z.string().max(2000).optional(),
-      liability: z.string().max(5000).optional(),
-      notes: z.string().max(5000).optional(),
-      title: z.string().max(300).optional(),
-    })
-    .default({}),
+    .record(z.string().regex(/^[a-z_][a-z0-9_]*$/i), z.string().max(5000))
+    .default({})
+    .refine((f) => !f.work_date_mode || ["current", "manual", "dash"].includes(f.work_date_mode), "Некорректный режим даты выполнения работ")
+    .refine((f) => Object.keys(f).length <= 100, "Слишком много полей"),
   extra: z.record(z.string().regex(/^[a-z_][a-z0-9_]*$/i), z.string().max(5000)).optional().default({}),
   basis_document_id: z.string().uuid().nullable().optional(),
   due_date: z
@@ -111,14 +123,14 @@ async function resolveClient(input: DraftInput, userId: string, c: PoolClient) {
     if (!cl) throw bad("Клиент не найден");
     // inline edits override the card for this document only
     const merged = { ...cl, ...Object.fromEntries(Object.entries(input.client).filter(([, v]) => v)) };
-    return { id: cl.id, snap: { id: cl.id, name: merged.name, bin: merged.bin, address: merged.address, phone: merged.phone, email: merged.email, bank_name: merged.bank_name, bik: merged.bik, iik: merged.iik, director_name: merged.director_name } };
+    return { id: cl.id, snap: { id: cl.id, name: merged.name, bin: merged.bin, address: merged.address, phone: merged.phone, email: merged.email, bank_name: merged.bank_name, bik: merged.bik, iik: merged.iik, director_name: merged.director_name, director_position: merged.director_position, kbe: merged.kbe } };
   }
   if (input.client.name && input.save_client) {
     const existing = input.client.bin ? await q1<{ id: string }>("SELECT id FROM clients WHERE bin=$1", [input.client.bin], c) : null;
     if (existing) return { id: existing.id, snap: { ...input.client, id: existing.id } };
     const row = await q1<{ id: string }>(
-      "INSERT INTO clients(name, bin, address, phone, email, bank_name, bik, iik, director_name) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id",
-      [input.client.name, input.client.bin, input.client.address, input.client.phone, input.client.email, input.client.bank_name, input.client.bik, input.client.iik, input.client.director_name],
+      "INSERT INTO clients(name, bin, address, phone, email, bank_name, bik, iik, director_name, director_position, kbe) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id",
+      [input.client.name, input.client.bin, input.client.address, input.client.phone, input.client.email, input.client.bank_name, input.client.bik, input.client.iik, input.client.director_name, input.client.director_position, input.client.kbe],
       c,
     );
     await audit(userId, "client.create", "client", row!.id, { from: "document" }, c);
@@ -155,7 +167,7 @@ export async function saveDraft(id: string | null, raw: unknown, userId: string)
       extra: input.extra,
       number_requested: input.number,
     };
-    const totals = computeTotals(input.items, company.vat_payer ? company.vat_rate : 0);
+    const totals = computeDoc(input.items, company, input.doc_type, input.fields);
     const title = titleFor(input.doc_type, input.number, input.date, client.snap.name);
     if (id) {
       const cur = await q1<DocRow>("SELECT * FROM documents WHERE id=$1 FOR UPDATE", [id], c);
@@ -182,11 +194,22 @@ export async function saveDraft(id: string | null, raw: unknown, userId: string)
   });
 }
 
+/** Checks of the document type (src/lib/docSchemas.ts): the same rules as in the form. */
 function requireComplete(doc: DocRow) {
   const errs: string[] = [];
   if (!doc.template_id) errs.push("Выберите шаблон");
-  if (!doc.data.client?.name) errs.push("Укажите заказчика");
-  if (["invoice", "avr", "waybill", "offer", "esf"].includes(doc.doc_type) && !(doc.data.items || []).length) errs.push("Добавьте хотя бы одну позицию");
+  const r = checkDocument(
+    {
+      doc_type: doc.doc_type,
+      date: String(doc.doc_date).slice(0, 10),
+      client: (doc.data.client || {}) as Record<string, string>,
+      company: null,
+      items: (doc.data.items || []) as unknown as Record<string, string>[],
+      fields: (doc.data.fields || {}) as Record<string, string>,
+    },
+    { forGenerate: true },
+  );
+  errs.push(...r.errors);
   if (errs.length) throw bad(errs.join(". "), errs);
 }
 
@@ -296,7 +319,7 @@ export async function reviseDocument(id: string, raw: unknown, reason: string, u
     const next: DocRow = { ...doc, data, doc_date: input.date, template_id: input.template_id ?? doc.template_id };
     requireComplete(next);
     const files = await renderAndStore(next, doc.number, c);
-    const totals = computeTotals(input.items, company.vat_payer ? company.vat_rate : 0);
+    const totals = computeDoc(input.items, company, doc.doc_type, input.fields);
     const v = await q1<{ v: number }>("SELECT coalesce(max(version),0)+1 AS v FROM document_versions WHERE document_id=$1", [id], c);
     await q(
       "INSERT INTO document_versions(document_id, version, source_file_id, pdf_file_id, data, reason, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7)",
@@ -422,7 +445,12 @@ export async function copyDocument(id: string, userId: string, targetType?: stri
     doc_type: type,
     template_id: type === doc.doc_type ? doc.template_id : tpl?.id ?? null,
     client_id: doc.client_id,
-    client: { name: doc.data.client?.name || doc.client_name, bin: doc.data.client?.bin || "", address: doc.data.client?.address || "" },
+    client: {
+      ...Object.fromEntries(Object.entries(doc.data.client || {}).filter(([k, v]) => k !== "id" && typeof v === "string")),
+      name: doc.data.client?.name || doc.client_name,
+      bin: doc.data.client?.bin || "",
+      address: doc.data.client?.address || "",
+    },
     number: sameNumber ? doc.number : "",
     date: todayAlmaty(),
     items: doc.data.items || [],

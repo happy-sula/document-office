@@ -282,13 +282,21 @@ export async function detectXlsx(buf: Buffer): Promise<DetectionResult> {
           let sug = "";
           if (text && /\{\{/.test(text)) sug = text;
           else if (text && /\[.*наименование/i.test(text)) sug = "{{item.name}}";
-          else if (/сведени/.test(header)) sug = "";
-          else if (/номер по порядку|^№$/.test(header)) sug = "{{item.index}}";
+          else if (/сведени/.test(header)) sug = "{{item.report_info}}";
+          else if (/номер по порядку|^№/.test(header)) sug = "{{item.index}}";
+          else if (/номенкла/.test(header)) sug = "{{item.code}}";
           else if (/^код/.test(header)) sug = "{{item.code}}";
           else if (/дата выполнения/.test(header)) sug = "{{item.work_date}}";
           else if (/единица|^ед/.test(header)) sug = "{{item.unit}}";
+          else if (/подлежит отпуску/.test(header)) sug = "{{item.qty_requested}}";
+          else if (/отпущено/.test(header)) sug = "{{item.quantity}}";
           else if (/кол-?во|количество/.test(header)) sug = "{{item.quantity}}";
           else if (/цена/.test(header)) sug = "{{item.unit_price}}";
+          else if (/сумма ндс/.test(header)) sug = "{{item.vat}}";
+          else if (/ставка/.test(header)) sug = "{{item.vat_rate}}";
+          else if (/акциз/.test(header)) sug = "{{item.excise}}";
+          else if (/без ндс/.test(header)) sug = "{{item.amount_net}}";
+          else if (/с ндс|всего стоимость|реализаци/.test(header)) sug = "{{item.amount_gross}}";
           else if (/сумма|стоимость/.test(header)) sug = "{{item.amount}}";
           if (text || ct.number !== null || ct.formula || sug) fields.push({ ...base, kind: "item", header, suggestion: sug });
           continue;
@@ -339,12 +347,22 @@ export function mappingFromDetection(d: DetectionResult): TemplateMapping {
 /** Max total height (pt) of item rows that still fits a readable single page. */
 export const ONE_PAGE_MAX_ITEMS_HEIGHT = 260;
 
-function estimateRowHeight(text: string, widthChars: number, baseHt: number, fontPt = 10): number {
+/** Font size (pt) of every cell style (cellXfs index). */
+async function styleFontSizes(zip: JSZip): Promise<number[] & { def?: number }> {
+  const styles = (await zip.file("xl/styles.xml")?.async("string")) || "";
+  const fonts = [...(/<fonts\b[^>]*>([\s\S]*?)<\/fonts>/.exec(styles)?.[1] || "").matchAll(/<font\b[^>]*?(?:\/>|>([\s\S]*?)<\/font>)/g)].map((m) => Number(/<sz\s+val="([\d.]+)"/.exec(m[1] || "")?.[1] || 11));
+  const out: number[] & { def?: number } = [...(/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(styles)?.[1] || "").matchAll(/<xf\b([^>]*?)(?:\/>|>[\s\S]*?<\/xf>)/g)].map((m) => fonts[Number(attr(m[1], "fontId") || 0)] ?? 11);
+  out.def = fonts[0] ?? 11;
+  return out;
+}
+
+function estimateRowHeight(text: string, widthChars: number, baseHt: number, fontPt = 10, defaultFontPt = 11): number {
   if (!text || widthChars <= 0) return baseHt;
-  const charsPerLine = Math.max(4, Math.floor(widthChars * 0.95));
-  const lines = text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / charsPerLine)), 0);
-  const lineHt = fontPt * 1.35;
-  return Math.max(baseHt, Math.ceil(lines * lineHt + 2));
+  fontPt = Math.min(Math.max(fontPt, 6), 14);
+  const cpl = charsPerLine(widthChars, fontPt, defaultFontPt);
+  const lines = text.split("\n").reduce((n, l) => n + Math.max(1, Math.ceil(l.length / cpl)), 0);
+  const lineHt = fontPt * 1.3;
+  return Math.max(baseHt, Math.ceil(lines * lineHt + 3));
 }
 
 export async function renderXlsx(buf: Buffer, mapping: TemplateMapping, ctx: RenderContext): Promise<Buffer> {
@@ -353,6 +371,8 @@ export async function renderXlsx(buf: Buffer, mapping: TemplateMapping, ctx: Ren
   const sst = await readSst(zip);
   const items = ctx.items.length ? ctx.items : [];
   const cellsMap = mapping.cells || {};
+  const xfFont = await styleFontSizes(zip);
+  const fontOf = (c: Cell) => xfFont[Number(attr(c.attrs, "s") || 0)] ?? 10;
   let workbookXml = await zip.file("xl/workbook.xml")!.async("string");
 
   for (const sh of sheets) {
@@ -445,7 +465,7 @@ export async function renderXlsx(buf: Buffer, mapping: TemplateMapping, ctx: Ren
               if (!itemCtx) return buildCell(`${c.col}${newR}`, c.attrs, { kind: "empty" });
               const xmlc = renderCellValue(c, expr, newR, itemCtx);
               const txt = renderExpr(expr, ctx.vars, itemCtx);
-              if (txt.length > 10) maxHt = Math.max(maxHt, estimateRowHeight(txt, mergeWidth(c.col, row.r), maxHt));
+              if (txt.length > 10) maxHt = Math.max(maxHt, estimateRowHeight(txt, mergeWidth(c.col, row.r), maxHt, fontOf(c), xfFont.def));
               return xmlc;
             }
             return rebuildCellRef(c, newR, (f) => retargetRowRefs(shiftF(f), row.r, i));
@@ -473,8 +493,8 @@ export async function renderXlsx(buf: Buffer, mapping: TemplateMapping, ctx: Ren
         }
         if (expr !== undefined) {
           const txt = renderExpr(expr, ctx.vars);
-          if (rowHt && txt.length > 40 && /wrap|\n/.test(txt + "wrap")) {
-            rowHt = Math.max(rowHt, estimateRowHeight(txt, mergeWidth(c.col, row.r), rowHt));
+          if (rowHt && txt.length > 15 && /wrap|\n/.test(txt + "wrap")) {
+            rowHt = Math.max(rowHt, estimateRowHeight(txt, mergeWidth(c.col, row.r), rowHt, fontOf(c), xfFont.def));
           }
           return renderCellValue(c, expr, newR);
         }
@@ -625,4 +645,79 @@ export async function xlsxText(buf: Buffer, maxRows = 200): Promise<string[][]> 
       const t = cellText(c, sst);
       return t.text ?? t.number ?? "";
     }));
+}
+
+// ---------- inspection (checks before generation) ----------
+export type InspectedCell = { sheet: string; ref: string; text: string; widthChars: number; heightPt: number; wrap: boolean; fontPt: number; defaultFontPt: number; merged: boolean; roomChars: number };
+
+/** Read every text cell of a workbook with the room it has on the page (merged width/height, wrap, font). */
+export async function inspectXlsx(buf: Buffer): Promise<InspectedCell[]> {
+  const zip = await JSZip.loadAsync(buf);
+  const sheets = await readSheets(zip);
+  const sst = await readSst(zip);
+  const styles = (await zip.file("xl/styles.xml")?.async("string")) || "";
+  const fonts = [...(/<fonts\b[^>]*>([\s\S]*?)<\/fonts>/.exec(styles)?.[1] || "").matchAll(/<font\b[^>]*?(?:\/>|>([\s\S]*?)<\/font>)/g)].map((m) => Number(/<sz\s+val="([\d.]+)"/.exec(m[1] || "")?.[1] || 11));
+  const xfs = [...(/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/.exec(styles)?.[1] || "").matchAll(/<xf\b([^>]*?)(?:\/>|>([\s\S]*?)<\/xf>)/g)].map((m) => ({
+    font: fonts[Number(attr(m[1], "fontId") || 0)] ?? 11,
+    def: fonts[0] ?? 11,
+    wrap: /wrapText="(1|true)"/.test(m[2] || ""),
+  }));
+  const out: InspectedCell[] = [];
+  for (const sh of sheets) {
+    const xml = await zip.file(sh.path)?.async("string");
+    if (!xml) continue;
+    const rows = parseRows(/<sheetData>([\s\S]*?)<\/sheetData>/.exec(xml)?.[1] || "");
+    const widths = colWidths(xml);
+    const defW = (widths as unknown as { def: number }).def || 8.43;
+    const defH = Number(/defaultRowHeight="([\d.]+)"/.exec(xml)?.[1] || 15);
+    const heights = new Map<number, number>();
+    for (const r of rows) heights.set(r.r, Number(attr(r.attrs, "ht") || 0) || defH);
+    const merges = mergesOf(xml).map((m) => {
+      const [a, b] = m.split(":");
+      const s = splitRef(a);
+      const e = splitRef(b || a);
+      return { s, e };
+    });
+    const dimEnd = /<dimension\s+ref="[A-Z]+\d+:([A-Z]+)\d+"/.exec(xml)?.[1];
+    const maxCol = dimEnd ? colToNum(dimEnd) : 50;
+    for (const row of rows) {
+      const filled = row.cells.filter((c) => (cellText(c, sst).text || "").trim() || cellText(c, sst).number !== null).map((c) => colToNum(c.col));
+      for (const c of row.cells) {
+        const t = cellText(c, sst).text;
+        if (!t || !t.trim()) continue;
+        const m = merges.find((x) => x.s.row === c.row && x.s.col === c.col);
+        let w = 0;
+        let h = 0;
+        const c0 = colToNum(c.col);
+        const c1 = m ? colToNum(m.e.col) : c0;
+        for (let i = c0; i <= c1; i++) w += widths.get(i) ?? defW;
+        const r1 = m ? m.e.row : c.row;
+        for (let r = c.row; r <= r1; r++) h += heights.get(r) ?? defH;
+        const xf = xfs[Number(attr(c.attrs, "s") || 0)] || { font: 11, wrap: false, def: fonts[0] ?? 11 };
+        // a plain (not merged, not wrapped) cell spills over empty neighbours on the right
+        let room = w;
+        if (!m && !xf.wrap) {
+          const next = filled.filter((x) => x > c0).sort((a, b) => a - b)[0] ?? maxCol + 1;
+          const coveredByMerge = (col: number) => merges.some((x) => x.s.row <= c.row && x.e.row >= c.row && colToNum(x.s.col) <= col && colToNum(x.e.col) >= col);
+          room = 0;
+          for (let i = c0; i < next && i <= maxCol; i++) {
+            if (i > c0 && coveredByMerge(i)) break;
+            room += widths.get(i) ?? defW;
+          }
+        }
+        out.push({ sheet: sh.name, ref: c.ref, text: t, widthChars: w, heightPt: h, wrap: xf.wrap, fontPt: xf.font, defaultFontPt: xf.def, merged: Boolean(m), roomChars: room });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Characters per line that fit into a cell. Column widths are counted in digits of the workbook's default
+ * font (≈7 px at 11 pt); an average Cyrillic character takes ≈0.55 em. A small reserve covers word wrapping.
+ */
+export function charsPerLine(widthChars: number, fontPt: number, defaultFontPt = 11): number {
+  const px = widthChars * 7 * (Math.min(Math.max(defaultFontPt, 6), 14) / 11);
+  const charPx = 0.733 * Math.min(Math.max(fontPt, 6), 14);
+  return Math.max(3, Math.floor((px / charPx) * 0.92));
 }
