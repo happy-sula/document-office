@@ -5,6 +5,9 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { apiFetch, fmtDateTime } from "@/lib/client";
 import { DOC_TYPES, docTypeLabel } from "@/lib/doctypes";
+import { MAIN_DOC_TYPES } from "@/lib/docSchemas";
+
+const matchTab = (docType: string, tab: string) => !tab || (tab === "__other" ? !(MAIN_DOC_TYPES as readonly string[]).includes(docType) : docType === tab);
 import { Badge, Button, Card, Empty, Field, Input, Modal, PageHeader, Select, Spinner, useToast } from "@/components/ui";
 
 type T = { id: string; name: string; doc_type: string; format: string; company_id: string | null; company_name: string | null; is_default: boolean; current_version: number; documents_count: number; updated_at: string; source_drive_file_id: string | null };
@@ -24,12 +27,17 @@ export default function TemplatesPage() {
   const [driveFiles, setDriveFiles] = useState<DriveFile[] | null>(null);
   const [driveErr, setDriveErr] = useState("");
   const [imp, setImp] = useState<DriveFile | null>(null);
+  const [typeTab, setTypeTab] = useState("");
 
   const load = useCallback(() => apiFetch<T[]>("/api/templates").then(setList), []);
   useEffect(() => {
     load();
     apiFetch<Co[]>("/api/companies").then(setCompanies);
     const sp = new URLSearchParams(window.location.search);
+    if (sp.get("type")) {
+      setTypeTab(sp.get("type")!);
+      setForm((f) => ({ ...f, doc_type: sp.get("type")! }));
+    }
     if (sp.get("upload")) {
       setOpen(true);
       setForm((f) => ({ ...f, company_id: sp.get("company") || "" }));
@@ -84,12 +92,31 @@ export default function TemplatesPage() {
           </>
         }
       />
+      <div className="mb-3 flex flex-wrap gap-1">
+        {[{ id: "", label: "Все" }, ...MAIN_DOC_TYPES.map((id) => ({ id, label: docTypeLabel(id, "plural") })), { id: "__other", label: "Другие" }].map((tab) => (
+          <button
+            key={tab.id}
+            className={`rounded-md border px-3 py-1.5 text-sm ${typeTab === tab.id ? "border-accent bg-accent text-white" : "border-line hover:bg-surface"}`}
+            onClick={() => {
+              setTypeTab(tab.id);
+              if (tab.id && tab.id !== "__other") setForm((f) => ({ ...f, doc_type: tab.id }));
+              const u = new URL(window.location.href);
+              if (tab.id) u.searchParams.set("type", tab.id);
+              else u.searchParams.delete("type");
+              window.history.replaceState(null, "", u.toString());
+            }}
+          >
+            {tab.label}
+            {list && <span className="ml-1 opacity-70">{list.filter((t) => matchTab(t.doc_type, tab.id)).length}</span>}
+          </button>
+        ))}
+      </div>
       <Card>
         {!list ? (
           <div className="p-6">
             <Spinner />
           </div>
-        ) : !list.length ? (
+        ) : !list.filter((t) => matchTab(t.doc_type, typeTab)).length ? (
           <Empty title="Шаблонов пока нет">Загрузите файл или импортируйте «ШАБЛОН …» из Google Drive.</Empty>
         ) : (
           <div className="overflow-x-auto">
@@ -106,7 +133,7 @@ export default function TemplatesPage() {
                 </tr>
               </thead>
               <tbody>
-                {list.map((t) => (
+                {list.filter((t) => matchTab(t.doc_type, typeTab)).map((t) => (
                   <tr key={t.id} className="border-t border-line hover:bg-surface/60">
                     <td className="px-3 py-2">
                       <Link href={`/templates/${t.id}`} className="font-medium hover:text-accent">

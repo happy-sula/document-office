@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { use, useCallback, useEffect, useState } from "react";
 import { apiFetch, fmtDateTime } from "@/lib/client";
-import { DOC_TYPES, ITEM_FIELDS, VARIABLES } from "@/lib/doctypes";
+import { DOC_TYPES, ITEM_FIELDS, docTypeLabel } from "@/lib/doctypes";
+import { itemVariablesFor, schemaFor, variablesFor } from "@/lib/docSchemas";
 import { Badge, Button, Card, Field, Input, PageHeader, Select, Spinner, useToast } from "@/components/ui";
 
 type Detected = { sheet?: string; ref?: string; row?: number; col?: string; text: string; kind: string; suggestion: string; header?: string };
@@ -29,6 +30,15 @@ type T = {
   versions: { id: string; version: number; comment: string; created_at: string; file_id: string; original_file_id: string; original_name: string }[];
   file_id: string;
 };
+type Analysis = {
+  docType: string;
+  used: string[];
+  unknown: string[];
+  missingExpected: { key: string; label: string }[];
+  foreignItemVars: string[];
+  hardcoded: { ref: string; text: string; what: string }[];
+  itemRow: number | null;
+};
 
 export default function TemplatePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -40,11 +50,14 @@ export default function TemplatePage({ params }: { params: Promise<{ id: string 
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
   const [newCell, setNewCell] = useState({ ref: "", expr: "" });
   const [newRep, setNewRep] = useState({ find: "", expr: "" });
+  const [newCol, setNewCol] = useState("");
+  const [an, setAn] = useState<Analysis | null>(null);
 
   const load = useCallback(async () => {
     const r = await apiFetch<T>(`/api/templates/${id}`);
     setT(r);
     setM(JSON.parse(JSON.stringify(r.mapping || { format: r.format })));
+    if (r.format !== "pdf") apiFetch<Analysis>(`/api/templates/${id}/check`).then(setAn).catch(() => setAn(null));
   }, [id]);
   useEffect(() => {
     load();
@@ -57,6 +70,10 @@ export default function TemplatePage({ params }: { params: Promise<{ id: string 
   const cellKey = (f: Detected) => `${f.sheet}!${f.ref}`;
   const nonItem = (t.detected?.fields || []).filter((f) => f.kind !== "item" && f.kind !== "docx_variable" && f.kind !== "docx_placeholder");
   const itemFields = (t.detected?.fields || []).filter((f) => f.kind === "item");
+  const schema = schemaFor(t.doc_type);
+  const typeVars = variablesFor(t.doc_type);
+  const typeItemVars = itemVariablesFor(t.doc_type);
+  const itemLabel = (expr: string) => ITEM_FIELDS.find((i) => `{{${i.key}}}` === expr)?.label || expr;
   const extraCells = Object.keys(m.cells || {}).filter((k) => !nonItem.some((f) => cellKey(f) === k));
 
   async function saveMeta(patch: Record<string, unknown>) {
@@ -134,6 +151,7 @@ export default function TemplatePage({ params }: { params: Promise<{ id: string 
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
         <div className="space-y-4">
+          {an && <AnalysisCard an={an} docType={t.doc_type} />}
           <Card title="Параметры">
             <div className="grid gap-3 p-4 sm:grid-cols-3">
               <Field label="Название">
@@ -276,15 +294,33 @@ export default function TemplatePage({ params }: { params: Promise<{ id: string 
                               }}
                             >
                               <option value="">— не заполнять —</option>
-                              {ITEM_FIELDS.map((i) => (
+                              {typeItemVars.map((i) => (
                                 <option key={i.key} value={`{{${i.key}}}`}>
                                   {i.label}
                                 </option>
                               ))}
+                              {m.items!.columns[col] && !typeItemVars.some((i) => `{{${i.key}}}` === m.items!.columns[col]) && (
+                                <option value={m.items!.columns[col]}>{itemLabel(m.items!.columns[col])} (не для этого типа)</option>
+                              )}
                             </Select>
                           </div>
                         );
                       })}
+                      <div className="flex flex-wrap items-center gap-2 bg-surface px-3 py-2">
+                        <Input className="w-24" placeholder="K" value={newCol} onChange={(e) => setNewCol(e.target.value.toUpperCase().replace(/[^A-Z]/g, ""))} />
+                        <Button
+                          size="sm"
+                          onClick={() => {
+                            if (!/^[A-Z]{1,3}$/.test(newCol)) return toast.err("Укажите букву столбца, например K");
+                            if (m.items!.columns[newCol]) return toast.err("Этот столбец уже есть");
+                            setM({ ...m, items: { ...m.items!, columns: { ...m.items!.columns, [newCol]: `{{${typeItemVars[0]?.key || "item.name"}}}` } } });
+                            setNewCol("");
+                          }}
+                        >
+                          + Столбец
+                        </Button>
+                        <span className="text-xs text-muted">Любой столбец строки-образца можно связать с полем позиции, даже если в шаблоне там пусто.</span>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -381,12 +417,12 @@ export default function TemplatePage({ params }: { params: Promise<{ id: string 
         </div>
 
         <aside className="lg:sticky lg:top-6 lg:self-start">
-          <Card title="Переменные">
+          <Card title={`Переменные: ${schema.title}`}>
             <div className="max-h-[70vh] overflow-auto p-2 text-xs">
-              {[...new Set(VARIABLES.map((v) => v.group))].map((g) => (
+              {[...[...new Set(typeVars.map((v) => v.group))].map((g) => ({ g, list: typeVars.filter((v) => v.group === g) })), { g: "Строка позиции", list: typeItemVars.map((v) => ({ ...v, group: "Строка позиции" })) }].map(({ g, list }) => (
                 <div key={g} className="mb-2">
                   <div className="px-2 py-1 font-medium text-muted">{g}</div>
-                  {VARIABLES.filter((v) => v.group === g).map((v) => (
+                  {list.map((v) => (
                     <button
                       key={v.key}
                       className="block w-full rounded px-2 py-1 text-left hover:bg-surface"
@@ -396,7 +432,7 @@ export default function TemplatePage({ params }: { params: Promise<{ id: string 
                         toast.info(`Скопировано {{${v.key}}}`);
                       }}
                     >
-                      <code className="text-accent">{`{{${v.key}}}`}</code>
+                      <code className={an?.used.includes(v.key) ? "text-green-700" : "text-accent"}>{`{{${v.key}}}`}</code>
                       <span className="block text-muted">{v.label}</span>
                     </button>
                   ))}
@@ -419,5 +455,45 @@ export default function TemplatePage({ params }: { params: Promise<{ id: string 
         </div>
       )}
     </>
+  );
+}
+
+function AnalysisCard({ an, docType }: { an: Analysis; docType: string }) {
+  const problems = an.unknown.length + an.foreignItemVars.length + an.hardcoded.length;
+  const ok = problems === 0 && an.missingExpected.length === 0;
+  return (
+    <Card title={`Проверка шаблона: ${docTypeLabel(docType)}`}>
+      <div className="space-y-2 p-4 text-sm">
+        {ok && <p className="text-green-700">Шаблон соответствует типу документа: все основные поля есть, лишних и неизвестных переменных нет, реквизиты не зашиты в текст.</p>}
+        {an.unknown.length > 0 && (
+          <p className="text-red-600">
+            Неизвестные переменные (в документе будут пустыми): {an.unknown.map((v) => `{{${v}}}`).join(", ")}
+          </p>
+        )}
+        {an.foreignItemVars.length > 0 && (
+          <p className="text-red-600">
+            Поля позиций другого типа документа (здесь не заполняются): {an.foreignItemVars.map((v) => `{{${v}}}`).join(", ")}
+          </p>
+        )}
+        {an.hardcoded.length > 0 && (
+          <div className="text-amber-700">
+            Реквизиты записаны в шаблон текстом — при другой компании или смене данных они не обновятся. Замените на переменные:
+            <ul className="ml-4 list-disc">
+              {an.hardcoded.map((h) => (
+                <li key={h.ref}>
+                  <b>{h.ref}</b> — {h.what}: «{h.text}»
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {an.missingExpected.length > 0 && (
+          <p className="text-amber-700">Не выведены в шаблоне (необязательно, но обычно нужны): {an.missingExpected.map((v) => v.label).join(", ")}</p>
+        )}
+        <p className="text-xs text-muted">
+          {an.itemRow ? `Таблица позиций: строка ${an.itemRow}, итоги ниже растут вместе с числом строк.` : "Таблица позиций не задана."} Используется переменных: {an.used.length}.
+        </p>
+      </div>
+    </Card>
   );
 }
