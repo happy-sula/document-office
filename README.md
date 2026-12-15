@@ -66,7 +66,7 @@ docker compose up -d --build
 
 ## Запуск без Docker
 
-Нужны Node.js 22, PostgreSQL 14+ и LibreOffice (`soffice`) для PDF.
+Нужны Node.js 22, PostgreSQL 13+ и LibreOffice (`soffice`) для PDF.
 
 ```bash
 npm ci
@@ -101,12 +101,13 @@ npm run build && npm start
 ## Резервные копии
 
 ```bash
-DATABASE_URL=... DATA_DIR=... npm run backup -- /path/to/backups
+DATABASE_URL=... BACKUP_PASSPHRASE=... npm run backup -- /path/to/backups
 ```
 
-На сайте: Настройки → «Скачать данные» (`.json.gz`) или «Полная копия с файлами» (`.zip`: данные + все файлы). На своём сервере скрипт выше
-создаёт дамп БД (`pg_dump`) и архив файлов. Восстановление: `pg_restore -d $DATABASE_URL db-*.dump`
-и распаковка архива в `DATA_DIR`. Оригиналы документов также лежат в Google Drive.
+На сайте: Настройки → «Скачать данные» (`.json.gz`) или «Полная копия с файлами» (`.zip`: данные + все файлы). Скрипт выше
+создаёт зашифрованный полный дамп базы (`pg_dump`, `db-*.dump.gpg`); файлы документов хранятся в базе и входят в дамп.
+Ежедневная JSON‑копия делается в GitHub Actions (`scripts/backup.ts`). Восстановление обеих копий и требования к версиям
+PostgreSQL/`pg_dump` и SSL — в `docs/MIGRATION.md`. Оригиналы документов также лежат в Google Drive.
 
 ## Разработка
 

@@ -1,5 +1,14 @@
 -- Document Office: initial schema
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
+-- gen_random_uuid() is built into PostgreSQL 13+, so no extension is needed there (some managed databases do not let
+-- an ordinary user create extensions). Only on PostgreSQL 12 and older the function comes from pgcrypto.
+-- Changing this file does not re-run it on databases that already applied 001 (migrations are tracked by name).
+DO $$
+BEGIN
+  IF current_setting('server_version_num')::int < 130000 THEN
+    CREATE EXTENSION IF NOT EXISTS pgcrypto;
+  END IF;
+END
+$$;
 
 CREATE TABLE IF NOT EXISTS users (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
